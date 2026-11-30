@@ -4733,7 +4733,8 @@ function WORKER_MAIN() {
   const W = 1080, H = 1920, FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const SAFE = { x0: 60, x1: 1020, y0: 110, y1: 1690 };
   const cv = new OffscreenCanvas(W, H), g = cv.getContext("2d");
-  const small = new OffscreenCanvas(540, 960), sg = small.getContext("2d");
+  // кадры для арт-директора: 810×1440 (≈1,17 Мп) — модель видит их без уменьшения, мелкие фигуры и подписи читаются
+  const small = new OffscreenCanvas(810, 1440), sg = small.getContext("2d");
   const info = new Map(), seen = new Set();
   let boxes = [], userDraw = null, userSound = null, brief = null, outro = false, speech = 1, level = 0, lastErr = null, curT = 0;
   const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -4944,8 +4945,8 @@ function WORKER_MAIN() {
         const shots = [];
         for (const t of m.times) {
           render(t, 0.2);
-          sg.drawImage(cv, 0, 0, 540, 960);
-          const b = await small.convertToBlob({ type: "image/jpeg", quality: 0.72 });
+          sg.drawImage(cv, 0, 0, 810, 1440);
+          const b = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
           const buf = new Uint8Array(await b.arrayBuffer());
           let s = ""; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
           shots.push(btoa(s));
@@ -5182,8 +5183,9 @@ async function makeCreativeScene(v, label) {
   const mode = creativeStyle();
   const log = { id: CUR_VID, at: new Date().toISOString(), model: creativeModel(), steps: [], mode: mode || "standard", style: "", sec: Math.round(v.speech), timing: (v.timing || []).join(", "), calls: [] };
   const T0 = Date.now(), sec = () => Math.round((Date.now() - T0) / 1000);
-  // бюджет на работу Claude: после него правки пропускаются, берём лучшее, что есть (просмотр кадров идёт всегда)
-  const BUDGET = 150, SHOTS_CAP = 300;
+  // бюджет на работу Claude: после него правки и новые круги кадров пропускаются, берём лучшее, что есть (первый просмотр кадров идёт всегда)
+  // SHOT_ROUNDS: до 3 кругов «кадры → арт-директор → правка → проверка», по SHOT_N кадров на круг
+  const BUDGET = 900, SHOTS_CAP = 300, SHOT_ROUNDS = 3, SHOT_N = 16;
   // журнал ролика: последний — в creativeLog, последние 30 — в creativeLogs (на этом устройстве)
   const saveLog = () => {
     try { log.cost = vtCost(log.calls); } catch (_) {}
@@ -5196,9 +5198,9 @@ async function makeCreativeScene(v, label) {
     } catch (_) {}
   };
   const note = (x) => { log.steps.push(`[${sec()} с] ${x}`); saveLog(); };
-  // все платные обращения идут через call: считаем их (прослойка разрешает не больше 6 на ролик) и токены
+  // все платные обращения идут через call: считаем их (прослойка разрешает не больше 9 на ролик) и токены
   let calls = 0;
-  const MAXC = 6;
+  const MAXC = 9;
   const call = async (what, m, model, system, onChars, capSec) => {
     calls++;
     const ctl = { cancel: false }, timer = capSec ? setTimeout(() => (ctl.cancel = true), capSec * 1000) : null;
@@ -5317,7 +5319,7 @@ async function makeCreativeScene(v, label) {
     label("✨ Идея…");
     let code = await write("Код");
     // ответ без кода (переспросил, начал рассуждать, оборвался до кода) — просим ещё раз, строго кодом
-    for (let a = 0; !code && a < 2 && calls < MAXC - 1; a++) {
+    for (let a = 0; !code && a < 2 && calls < MAXC - SHOT_ROUNDS; a++) {
       const last = String(msgs[msgs.length - 1].content || "");
       note(`ответ без кода: «${last.slice(0, 200).replace(/\s+/g, " ")}»`);
       if (!last.trim()) msgs.pop();
@@ -5355,43 +5357,69 @@ async function makeCreativeScene(v, label) {
       if (r.n != null && (!best || r.n < best.n)) best = { code, n: r.n, miss: r.miss || [] };
       if (!r.problem || round === 2) break;
       if (best && sec() - budget0 > BUDGET) { note("время вышло — беру лучший вариант"); break; }
-      if (calls >= MAXC - 1) { note("правки: последнее обращение оставлено для просмотра кадров"); break; }
+      if (calls >= MAXC - SHOT_ROUNDS) { note("правки: последние обращения оставлены для кругов просмотра кадров"); break; }
       msgs.push({ role: "user", content: r.problem + "\nИсправь и пришли код целиком." });
       code = (await write("Правка", true)) || code;
     }
     if (!best) throw new Error("код ролика не заработал");
-    let good = best.code;
+    // круги арт-директора: кадры → OK или правка → проверка → кадры исправленного кода
+    // моменты кадров: когда звучат названные предметы (+0,7 с), середины фраз, начало и конец, остальное равномерно; без дублей, по времени
+    const end = Math.max(0.8, +(v.speech - 0.4).toFixed(2)), GAP = 0.25;
+    const shotT = (() => {
+      const pts = [{ t: 0.8, p: 3 }, { t: end, p: 3 }];
+      for (const x of check) if (x.t != null) pts.push({ t: Math.min(end, +(x.t + 0.7).toFixed(2)), p: 2 });
+      for (const s of brief.subs) pts.push({ t: +((s.t0 + s.t1) / 2).toFixed(2), p: 1 });
+      const list = [];
+      pts.filter((x) => Number.isFinite(x.t) && x.t >= 0.8 && x.t <= end).sort((a, b) => b.p - a.p || a.t - b.t)
+        .forEach((x) => { if (!list.some((y) => Math.abs(y.t - x.t) < GAP)) list.push(x); });
+      list.sort((a, b) => a.t - b.t);
+      // лишние: убираем менее важные, начиная с тех, что ближе всего к соседям
+      while (list.length > SHOT_N) {
+        const pmin = Math.min(...list.map((x) => x.p));
+        let k = -1, dk = Infinity;
+        list.forEach((x, i) => { if (x.p !== pmin) return; const d = Math.min(i ? x.t - list[i - 1].t : Infinity, i < list.length - 1 ? list[i + 1].t - x.t : Infinity); if (d < dk) { dk = d; k = i; } });
+        list.splice(k, 1);
+      }
+      // недостающие: равномерно, в середину самого большого промежутка
+      while (list.length < SHOT_N) {
+        let k = -1, gk = 0;
+        for (let i = 1; i < list.length; i++) if (list[i].t - list[i - 1].t > gk) { gk = list[i].t - list[i - 1].t; k = i; }
+        if (k < 0 || gk < 2 * GAP) break;
+        list.splice(k, 0, { t: +((list[k - 1].t + list[k].t) / 2).toFixed(2), p: 0 });
+      }
+      return list.map((x) => x.t);
+    })();
+    let good = best.code, goodN = best.n, goodMiss = best.miss || [];
     await sb.load(good, brief, v.outro);
-    // взгляд арт-директора на кадры
-    label("✨ Кадры…");
-    const shotTimes = [0.8, v.speech * 0.2, v.speech * 0.4, v.speech * 0.6, v.speech * 0.8, Math.max(0, v.speech - 0.4)].map((t) => +t.toFixed(2));
-    const shotT = style ? (() => {
-      const end = Math.max(...shotTimes.map(Number).filter(Number.isFinite));
-      if (!Number.isFinite(end) || end <= 0.8) return shotTimes;
-      const ts = [0.8];
-      for (let i = 1; i <= 8; i++) ts.push(+(end * i / 9).toFixed(1));
-      ts.push(end);
-      return [...new Set(ts)].sort((a, b) => a - b);
-    })() : shotTimes;
-    // кадры смотрим всегда; ожидание ответа арт-директора ограничено SHOTS_CAP секунд, потом берём проверенный вариант
-    let sh = { ok: false };
-    try { sh = await sb.call({ cmd: "shots", times: shotT }, style ? 45000 : 30000); } catch (e) { note("кадры не снялись: " + ((e && e.message) || e)); }
-    if (sh.ok) note(`просмотр кадров: ${sh.shots.length} шт., ожидание не дольше ${SHOTS_CAP} с`);
-    if (sh.ok) {
-      // в переписку идёт код без библиотеки стиля (она большая и неизменная)
-      const shown = style && good.startsWith(style.lib) ? good.slice(style.lib.length).replace(/^\n+/, "") : good;
-      if (msgs[msgs.length - 1].role !== "assistant") msgs.push({ role: "assistant", content: "```js\n" + shown + "\n```" });
-      else if (good !== code) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
+    const shotMsgs = [];
+    const isOK = (t) => /^\s*OK\b/i.test(t);
+    // в переписку идёт код без библиотеки стиля (она большая и неизменная)
+    const shownOf = (c) => style && c.startsWith(style.lib) ? c.slice(style.lib.length).replace(/^\n+/, "") : c;
+    for (let rnd = 1; rnd <= SHOT_ROUNDS; rnd++) {
+      if (calls >= MAXC) { note(`круг ${rnd}: обращения к модели кончились (${MAXC})`); break; }
+      if (rnd > 1 && sec() - budget0 > BUDGET) { note(`круг ${rnd}: время вышло — беру проверенный вариант`); break; }
+      label(`✨ Кадры, круг ${rnd}…`);
+      let sh = { ok: false };
+      try { sh = await sb.call({ cmd: "shots", times: shotT }, 60000); } catch (e) { note(`круг ${rnd}: кадры не снялись: ` + ((e && e.message) || e)); }
+      if (!sh.ok) { if (sh.error) note(`круг ${rnd}: кадры не снялись: ${sh.error}`); break; }
+      // картинки прошлых кругов из переписки убираем (текст оставляем), иначе запрос раздувается
+      for (const m of shotMsgs) if (Array.isArray(m.content)) m.content = m.content.filter((b) => b.type !== "image");
+      if (rnd === 1) {
+        const shown = shownOf(good);
+        if (msgs[msgs.length - 1].role !== "assistant") msgs.push({ role: "assistant", content: "```js\n" + shown + "\n```" });
+        else if (good !== code) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
+      }
       // что из чек-листа должно быть видно на этих кадрах, и каких чисел нет в коде
       let dueText = "";
       try {
         const due = shotT.map((t) => { const d = vtShotDue(check, brief.subs, t); return d.length ? `${t} с: ${d.map((x) => x.say).join(", ")}` : ""; }).filter(Boolean);
-        const miss = best.miss || [];
+        const miss = goodMiss;
         dueText = (due.length ? `В озвучке к этим кадрам названо (должно быть видно в этом цвете и количестве): ${due.join("; ")}.` : "") +
           (miss.length ? `${due.length ? " " : ""}В коде не нашлось: ${miss.map((x) => x.say).join(", ")} — покажи на экране, когда это звучит.` : "");
       } catch (_) { dueText = ""; }
-      // для стилей: один круг проверки и точечные замены строк, без перезаписи всего ролика (перезапись ломала то, что было хорошо)
-      const askStyle = style ? `Кадры ролика в моменты ${shotT.join(", ")} с. Проверь как арт-директор по списку:
+      const after = rnd > 1 ? " Это кадры после твоих правок: проверь, что дефекты исправлены и новых не появилось." : "";
+      // для стилей: точечные замены строк, без перезаписи всего ролика (перезапись ломала то, что было хорошо)
+      const askStyle = style ? `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Проверь как арт-директор по списку:
 1) всё в стиле «${style.konst}», нет элементов другого стиля;
 2) люди: руки идут от плеч и касаются предмета, ничего не оторвано, человек целиком в кадре;
 3) текст не обрезан, не выходит за край, не налезает на сцену и на трекер, нет одиночных слов в строке;
@@ -5406,27 +5434,34 @@ async function makeCreativeScene(v, label) {
 ===
 новый фрагмент
 >>>` : null;
-      msgs.push({ role: "user", content: [
+      const shotMsg = { role: "user", content: [
         ...sh.shots.map((d) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } })),
-        { type: "text", text: askStyle || `Кадры ролика в моменты ${shotT.join(", ")} с. Посмотри как арт-директор: читаемость, налезания, обрезанный текст, пустые или скучные кадры, контраст.${dueText ? " " + dueText : ""} Если всё хорошо — ответь одним словом OK. Если есть что улучшить — пришли исправленный код целиком.` },
-      ] });
-      let txt = "OK";
-      try { txt = (await call("Кадры", msgs, style || me().opusOnly ? "claude-opus-5-5" : "claude-sonnet-5-5", null, (n) => label(`✨ Улучшаю ${Math.min(99, Math.round(n / 120))}%`), SHOTS_CAP)).text; }
-      catch (e) { txt = "OK"; note(`арт-директор не ответил (${(e && e.message) || e}; предел ${SHOTS_CAP} с) — беру проверенный вариант`); }
-      note(/^\s*OK\b/i.test(txt) ? "кадры: OK" : "кадры: прислал улучшение");
-      let better = null;
-      if (!/^\s*OK\b/i.test(txt)) {
-        if (style) {
-          const p = applyPatches(good, txt);
-          note(`замены: применено ${p.applied}, не найдено ${p.failed}`);
-          better = p.applied ? p.code : null;
-        } else better = extractCode(txt);
+        { type: "text", text: askStyle || `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Посмотри как арт-директор: читаемость, налезания, обрезанный текст, пустые или скучные кадры, контраст.${dueText ? " " + dueText : ""} Если всё хорошо — ответь одним словом OK. Если есть что улучшить — пришли исправленный код целиком.` },
+      ] };
+      msgs.push(shotMsg); shotMsgs.push(shotMsg);
+      let txt;
+      try { txt = (await call(`Кадры, круг ${rnd}`, msgs, style || me().opusOnly ? "claude-opus-5-5" : "claude-sonnet-5-5", null, (n) => label(`✨ Улучшаю ${Math.min(99, Math.round(n / 120))}%`), SHOTS_CAP)).text; }
+      catch (e) { note(`круг ${rnd}: ${sh.shots.length} кадров; арт-директор не ответил (${(e && e.message) || e}; предел ${SHOTS_CAP} с) — беру проверенный вариант`); break; }
+      if (isOK(txt)) { note(`круг ${rnd}: ${sh.shots.length} кадров, OK`); break; }
+      let better = null, what = "";
+      if (style) {
+        const p = applyPatches(good, txt);
+        what = `замены: применено ${p.applied}, не найдено ${p.failed}`;
+        better = p.applied ? p.code : null;
+      } else { better = extractCode(txt); what = better ? "прислал код целиком" : "кода в ответе нет"; }
+      if (!better) { note(`круг ${rnd}: ${sh.shots.length} кадров, ${what} — правки нет, останавливаюсь`); break; }
+      label(`✨ Кадры, круг ${rnd}: проверка…`);
+      const r = await test(better);
+      if (!(r.n != null && r.n <= goodN)) {
+        note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; проверка ${r.problem ? r.problem.slice(0, 140) : "хуже прежнего"} — откат`);
+        await sb.load(good, brief, v.outro);
+        break;
       }
-      if (better) {
-        const r = await test(better);
-        if (r.n != null && r.n <= best.n) good = better;
-        else await sb.load(good, brief, v.outro);
-      }
+      note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; принято`);
+      good = better; goodN = r.n; goodMiss = r.miss || [];
+      // ответ арт-директора в переписку; для замен — ещё и текущий код целиком, чтобы следующие замены находились
+      msgs.push({ role: "assistant", content: txt });
+      if (style && rnd < SHOT_ROUNDS) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shownOf(good) + "\n```" }, { role: "assistant", content: "Хорошо." });
     }
     note("код готов, дальше сборка видео");
     try { const c = vtCost(log.calls); note(`расход: ${log.calls.length} обращ., ${c.in} вх. / ${c.out} вых. токенов ≈ $${c.usd.toFixed(3)} (${c.rub.toFixed(1)} ₽)${c.est ? ", оценка по длине текста" : ""}`); } catch (_) {}

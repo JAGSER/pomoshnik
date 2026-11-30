@@ -1656,7 +1656,7 @@ export async function handler(req, info) {
         if (guestIpKey && u.creativeLeft > 0) await kvInc(kv, guestIpKey, 1, 8);
         if (u.creativeLeft <= 0) return json({ error: plan === "free" ? "Творческий ролик на бесплатном тарифе: 1 в месяц." : "Творческие ролики на этот месяц закончились.", code: "creative_limit" }, 402, h);
         await kvInc(kv, ["cvt", user.id], 1, 0); await kvInc(kv, ["cvm", user.id, MONTH()], 1, 40);
-      } else if (calls >= 6) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
+      } else if (calls >= Number(env("CREATIVE_CALLS", "9"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
       await kvInc(kv, callsKey, 1, 2);
     } else {
       // проверки и счётчики параллельно: на каждом вопросе минус несколько обращений к KV подряд
@@ -1686,12 +1686,13 @@ export async function handler(req, info) {
     payload.thinking = { type: "adaptive" };
     payload.output_config = { effort: "high" };
   }
-  // system: админу лимит 120000; включённые навыки идут отдельным блоком в начале system
+  // system: админу и роликам лимит 120000; включённые навыки идут отдельным блоком в начале system
   // (см. после addCache), чтобы смена даты, пресета или помощника не сбрасывала их кэш
   let skillsSys = "";
   {
     const adm = !user.acct && ADMINS().includes(user.id);
-    let sys = body.system ? String(body.system).slice(0, adm ? 120000 : 20000) : "";
+    // творческий ролик: задание режиссёра с правилами стиля длиннее 20000, режем только по 120000 для всех
+    let sys = body.system ? String(body.system).slice(0, adm || body.purpose === "video" ? 120000 : 20000) : "";
     if (adm && !isLive && body.purpose !== "video") {
       try {
         const kv = await kvOpen();
