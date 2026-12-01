@@ -336,7 +336,9 @@ async function anthropicFetch(key, payload) {
         console.log("xpiki network error", "попытка " + (a + 1), String(e).slice(0, 200));
       }
     }
-    // xpiki недоступен: если своего ключа Anthropic нет, возвращаем ошибку; иначе запасной канал ниже
+    // xpiki недоступен: запасной канал ниже. Ключ для него: общий ANTHROPIC_KEY, иначе личный ключ пользователя.
+    // Если своего ключа Anthropic нет совсем, возвращаем ошибку.
+    key = env("ANTHROPIC_KEY").trim() || key;
     if (!key) {
       console.log("xpiki не ответил, своего ключа Anthropic нет, запрос отклонён", payload.model);
       return new Response(JSON.stringify({ type: "error", error: { type: "xpiki_busy", message: "Сервер перегружен, попробуйте через минуту" } }),
