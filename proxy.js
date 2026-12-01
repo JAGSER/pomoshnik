@@ -1,4 +1,4 @@
-// сборка: временная замена API на xpiki (XPIKI_KEY)
+// сборка: xpiki основной канал, свой ключ Anthropic запасной (XPIKI_KEY)
 // Прослойка «Помощник» — хранит ключи Anthropic и пароли родственников.
 // Ключи и пароли задаются ТОЛЬКО в секретных переменных окружения сервиса,
 // в коде их нет.
@@ -295,14 +295,16 @@ async function callAnthropic(key, payload, orModels) {
   return new Response(t, { status: res.status, headers: { "content-type": res.headers.get("content-type") || "application/json" } });
 }
 
-// ВРЕМЕННАЯ ЗАМЕНА API: если в переменных сервиса задан XPIKI_KEY, запросы к Claude сначала идут
-// ТОЛЬКО через api.xpiki.com. Свой ключ Anthropic при этом не используется вообще, даже при сбоях xpiki.
-// Вернуть как было: удалить переменную XPIKI_KEY в настройках сервиса (или поставить XPIKI_OFF=1).
+// ОСНОВНОЙ КАНАЛ xpiki: если в переменных сервиса задан XPIKI_KEY, запросы к Claude сначала идут
+// через api.xpiki.com (экономия). Если xpiki недоступен (ключ отклонён, кончился баланс, сервер не отвечает
+// после всех повторов), запрос уходит на запасной канал: свой ключ Anthropic (решение Юрия 02.12.2026).
+// Работать только на своём ключе: удалить переменную XPIKI_KEY (или поставить XPIKI_OFF=1).
 const XPIKI_API = "https://api.xpiki.com/v1/messages";
 // замены, если xpiki отключил модель: цепочка до доступной
 const XPIKI_ALT = { "claude-sonnet-5-5": "claude-sonnet-5", "claude-sonnet-5": "claude-opus-5-5", "claude-haiku-5-5": "claude-haiku-4-5" };
 async function anthropicFetch(key, payload) {
   const xk = env("XPIKI_KEY").trim();
+  const origPayload = payload;
   if (xk && env("XPIKI_OFF") !== "1") {
     // xpiki часто отвечает 429 «нет свободных мощностей, повторите»: повторяем с паузами,
     // и только если так и не вышло, запрос уходит на свой ключ Anthropic
@@ -334,10 +336,14 @@ async function anthropicFetch(key, payload) {
         console.log("xpiki network error", "попытка " + (a + 1), String(e).slice(0, 200));
       }
     }
-    // Свой ключ Anthropic НЕ используется совсем (так решил Юрий): возвращаем ошибку, без отката
-    console.log("xpiki не ответил, запрос отклонён (свой ключ Anthropic отключён)", payload.model);
-    return new Response(JSON.stringify({ type: "error", error: { type: "xpiki_busy", message: "Сервер перегружен, попробуйте через минуту" } }),
-      { status: 424, headers: { "content-type": "application/json" } });
+    // xpiki недоступен: если своего ключа Anthropic нет, возвращаем ошибку; иначе запасной канал ниже
+    if (!key) {
+      console.log("xpiki не ответил, своего ключа Anthropic нет, запрос отклонён", payload.model);
+      return new Response(JSON.stringify({ type: "error", error: { type: "xpiki_busy", message: "Сервер перегружен, попробуйте через минуту" } }),
+        { status: 424, headers: { "content-type": "application/json" } });
+    }
+    console.log("xpiki недоступен, запасной канал: свой ключ Anthropic", origPayload.model);
+    payload = origPayload;
   }
   return fetch(API, {
     method: "POST",
