@@ -748,7 +748,7 @@ function renderMessage(m) {
       } else if (b.type === "document") {
         d.append(chip("📄 " + (b.title || "Документ")));
       } else if (b.type === "text" && b._file) {
-        d.append(chip((b.text.startsWith("Видео «") ? "🎬 " : "📄 ") + b._file));
+        d.append(chip((b.text.startsWith("Видео «") ? "🎬 " : b.text.startsWith("Аудио «") ? "🎙 " : "📄 ") + b._file));
       } else if (b.type === "text") {
         const t = el("div");
         t.textContent = b.text;
@@ -793,6 +793,8 @@ function actions(text, msg) {
   const timer = el("span", "vid-timer");
   timer.hidden = true;
   a.append(speak, copy, timer, vid);
+  // у готового творческого ролика с сохранённым кодом — «Внести правки» (после перезагрузки тоже)
+  if (msg && msg.vid && msg.vid.code) setTimeout(() => restoreEditBtn(vid, msg), 0);
   return a;
 }
 // Две скорости: «1×» на деле читает в 1,2 раза быстрее (так приятнее на слух), «1,5×» — как написано
@@ -838,9 +840,18 @@ async function send() {
   const text = $("#input").value.trim();
   if (!text && !PENDING.length) return;
   track("Вопрос", { preset: CHAT.preset, think: $("#think").checked, files: PENDING.length });
+  // своя озвучка: аудио во вложении и просьба о ролике (или аудио без текста) → ролик под эту запись, без ответа Claude
+  const au = PENDING.find((p) => p.audio);
+  const ownVid = !!(au && creativeOn() && (!text || asksVideo(text) || /(ролик|видео|video|clip|reel|klip)/i.test(text)));
   // админ и те, кому включено videoAsk: «сделай ролик …» → после ответа ролик делается сам
-  if (text && (me().admin || me().videoAsk || (PLAN && PLAN.admin)) && (/^\s*(сделай|создай|сними|нужен|нужна|нужно)\s+(мне\s+|нам\s+)?(творческ\S*\s+)?(ролик|видео)/i.test(text) || /^\s*(please\s+|can you\s+|could you\s+)?(make|create|generate|produce|do)\s+(me\s+|us\s+)?(a\s+|an\s+)?(short\s+|creative\s+|animated\s+)?(video|clip|reel)\b/i.test(text) || /^\s*(tolong\s+)?(buat|buatkan|buatin|bikin|bikinin)\s+(saya\s+|aku\s+)?(sebuah\s+)?(video|klip)\b/i.test(text))) {
+  if (!ownVid && text && (me().admin || me().videoAsk || (PLAN && PLAN.admin)) && asksVideo(text)) {
     CHAT.autoVideo = true; CHAT._vidAsk = true;
+  }
+  // аудио не для ролика: Claude не слышит звук — в сообщение идёт текст записи
+  if (au && !ownVid) {
+    toast(T("Расшифровываю запись…"));
+    try { const d = await voiceParse(au.file); au.block.text += "\n" + T("Текст записи:") + " " + d.phrases.map((x) => x.text).join(" "); }
+    catch (e) { au.block.text += `\n(${T("запись не расшифрована")}: ${(e && e.message) || e})`; }
   }
 
   const content = [...PENDING.map((p) => p.block)];
@@ -857,7 +868,12 @@ async function send() {
   renderAttachments();
   scrollDown();
   await save();
+  if (ownVid) return ownVoiceVideo(au);
   await ask();
+}
+// просьба сделать ролик: «сделай ролик…», «make a video…», «buat video…»
+function asksVideo(text) {
+  return /^\s*(сделай|создай|сними|нужен|нужна|нужно)\s+(мне\s+|нам\s+)?(творческ\S*\s+)?(ролик|видео)/i.test(text) || /^\s*(please\s+|can you\s+|could you\s+)?(make|create|generate|produce|do)\s+(me\s+|us\s+)?(a\s+|an\s+)?(short\s+|creative\s+|animated\s+)?(video|clip|reel)\b/i.test(text) || /^\s*(tolong\s+)?(buat|buatkan|buatin|bikin|bikinin)\s+(saya\s+|aku\s+)?(sebuah\s+)?(video|klip)\b/i.test(text);
 }
 
 async function ask() {
@@ -1677,14 +1693,26 @@ async function save() {
 }
 
 /* ===== Файлы ===== */
-const FILE_ACCEPT = "image/*,video/*,application/pdf,.txt,.md,.csv";
+const FILE_ACCEPT = "image/*,video/*,audio/*,.mp3,.wav,.m4a,.ogg,application/pdf,.txt,.md,.csv";
+// своя озвучка ролика: не длиннее 2 минут (и не длиннее ролика по тарифу)
+const AUDIO_MAX_SEC = 120;
+const isAudioFile = (f) => /^audio\//.test(f.type) || /\.(mp3|wav|m4a|ogg|oga|aac)$/i.test(f.name || "");
 function pickFiles(accept) { const fi = $("#file-input"); fi.accept = accept || FILE_ACCEPT; fi.click(); setTimeout(() => { fi.accept = FILE_ACCEPT; }, 1000); }
 $("#btn-attach").onclick = () => pickFiles();
 
 $("#file-input").onchange = async (e) => {
   for (const f of e.target.files) {
     try {
-      if (f.type.startsWith("video/")) {
+      if (isAudioFile(f)) {
+        // аудио: длину узнаём сразу; само аудио уходит в ролик (или в расшифровку), Claude получает только подпись
+        if (f.size > 60 * 1024 * 1024) { alert(T("Аудиофайл слишком большой (больше 60 МБ)")); continue; }
+        let dur = 0;
+        try { const p = await decodeToRate(f, 8000); dur = p.length / 8000; } catch (_) { alert(T("Не удалось открыть аудио ") + f.name); continue; }
+        const max = Math.min(AUDIO_MAX_SEC, PLAN && PLAN.videoSec ? PLAN.videoSec : AUDIO_MAX_SEC);
+        if (dur > max + 0.5) { alert(LL(`Запись длится ${Math.round(dur)} с, а ролик можно сделать под запись до ${max} с. Обрежьте её, пожалуйста, и приложите ещё раз.`, `The recording is ${Math.round(dur)} s long, but a video can use a recording of up to ${max} s. Please trim it and attach it again.`)); continue; }
+        PENDING.push({ name: f.name, audio: true, file: f, dur, hint: T("Аудио станет озвучкой ролика"),
+          block: { type: "text", _file: f.name, text: `Аудио «${f.name}», ${Math.floor(Math.round(dur) / 60)}:${String(Math.round(dur) % 60).padStart(2, "0")}.` } });
+      } else if (f.type.startsWith("video/")) {
         const v = await videoToBlocks(f);
         PENDING.push(...v);
       } else if (f.type.startsWith("image/")) {
@@ -1709,6 +1737,7 @@ function renderAttachments() {
     if (p.hiddenChip) return;
     const a = el("div", "att");
     if (p.preview) { const img = el("img"); img.src = p.preview; img.alt = ""; a.append(img); }
+    else if (p.audio) { const t = el("span", "att-audio"); t.textContent = "🎙 " + p.name; const hh = el("small", "att-hint"); hh.textContent = p.hint; t.append(hh); a.append(t); }
     else a.append(document.createTextNode("📄 " + p.name));
     const x = el("button");
     x.textContent = "✕";
@@ -2846,12 +2875,15 @@ async function videoDone(ok, title) {
 async function videoButton(btn, text, msg, opt = {}) {
   if (btn._ready) { track("Видео: отправка"); return openShare(btn._ready, btn._ctx); }
   if (VIDEO_BUSY) { toast("Подождите, видео ещё собирается"); return; }
-  if (!useGemini()) { toast("Для видео нужен голос Gemini — сейчас он недоступен"); return; }
+  // своя озвучка: запись заказчика вместо голоса приложения (синтез голоса и музыка не нужны)
+  const own = msg && msg.ownVoice ? msg.ownVoice : null;
+  if (!own && !useGemini()) { toast("Для видео нужен голос Gemini — сейчас он недоступен"); return; }
   VIDEO_BUSY = true;
   askNotify(); wakeOn(); waitNote(btn, true);
   CUR_VID = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  CUR_EDIT_OF = null;
   // бесплатный тариф: ролик до 40 секунд — берём начало ответа по целым предложениям
-  if (PLAN && PLAN.videoSec && PLAN.videoSec < 120) {
+  if (!own && PLAN && PLAN.videoSec && PLAN.videoSec < 120) {
     const lim = PLAN.videoSec * 14, pt = plain(text);
     if (pt.length > lim) { const sents = pt.match(/[^.!?…]+[.!?…]*\s*/g) || [pt]; let cut = ""; for (const x of sents) { if ((cut + x).length > lim && cut) break; cut += x; } text = cut.trim(); msg = null; vidNote(btn, LL(`ℹ️ На бесплатном тарифе ролик до ${PLAN.videoSec} секунд, поэтому в нём начало ответа.`, `ℹ️ On the free plan videos are up to ${PLAN.videoSec} seconds, so this one uses the start of the answer.`)); }
   }
@@ -2869,8 +2901,26 @@ async function videoButton(btn, text, msg, opt = {}) {
     const p = CFG.presets[chat.preset] || {};
     const emoji = chat.emoji || p.icon || "💬";
     const title = chat.title || p.title || "Разговор";
-    const chunks = planChunks(text, msg && msg.tts);
     const tStart = Date.now();
+    const outro = videoOutroOn();
+    let pcm, speech, tVoice;
+    const subs = [], words = [], timing = [];
+    if (own) {
+      // 1) своя запись: с нулевой секунды, фразы и слова — по разбору записи, уточнённому по тишине
+      label("⏳ 🎙");
+      const blob = await VDB.get(own.k);
+      if (!blob) throw new Error(T("запись не сохранилась на этом устройстве, приложите её ещё раз"));
+      const a = await decodeToRate(blob, VRATE);
+      speech = a.length / VRATE;
+      let ph = own.phrases;
+      try { ph = vtSnapPhrases(own.phrases, rmsEnv(a, VRATE, 0.01), 0.01, speech); } catch (e) { console.warn("Тишина в записи:", e); }
+      const tm = vtVoiceTiming(ph, speech);
+      subs.push(...tm.subs); words.push(...tm.words); timing.push("запись");
+      pcm = new Float32Array(a.length + Math.round(VRATE * (outro ? OUTRO_SEC : 0.6)));
+      pcm.set(a);
+      tVoice = Math.round((Date.now() - tStart) / 1000);
+    } else {
+    const chunks = planChunks(text, msg && msg.tts);
     // 1) озвучка всех кусков (уже записанные берутся из памяти бесплатно)
     const ac = new OfflineAudioContext(1, 1, VRATE);
     const parts = [];
@@ -2880,12 +2930,10 @@ async function videoButton(btn, text, msg, opt = {}) {
     for (const b of blobs) parts.push((await ac.decodeAudioData(await b.arrayBuffer())).getChannelData(0));
     if (msg && (!msg.tts || msg.tts.length < chunks.length)) { msg.tts = chunks.slice(); save(); }
     const total = parts.reduce((n, a) => n + a.length, 0);
-    const tVoice = Math.round((Date.now() - tStart) / 1000);
-    const outro = videoOutroOn();
-    const speech = total / VRATE;
+    tVoice = Math.round((Date.now() - tStart) / 1000);
+    speech = total / VRATE;
     // в конце — тишина под финальную заставку (или короткая пауза, если заставка выключена)
-    const pcm = new Float32Array(total + Math.round(VRATE * (outro ? OUTRO_SEC : 0.6)));
-    const subs = [], words = [], timing = [];
+    pcm = new Float32Array(total + Math.round(VRATE * (outro ? OUTRO_SEC : 0.6)));
     let off = 0;
     parts.forEach((a, i) => {
       pcm.set(a, off);
@@ -2893,10 +2941,13 @@ async function videoButton(btn, text, msg, opt = {}) {
       timing.push(subTimes(chunks[i], off / VRATE, (off + a.length) / VRATE, subs, a, words));
       off += a.length;
     });
+    }
     // 2) сборка видео (если в разговоре есть фото — получится слайдшоу из них)
     const photos = await chatPhotos(msg);
-    // звуки и музыка под голос
-    try { await addMusic(pcm, speech, outro, `${emoji} ${title} ${text.slice(0, 300)}`, chat, subs); } catch (e) { console.warn("Музыка:", e); }
+    // звуки и музыка под голос (под своей записью фоновой музыки приложения нет)
+    if (!own) try { await addMusic(pcm, speech, outro, `${emoji} ${title} ${text.slice(0, 300)}`, chat, subs); } catch (e) { console.warn("Музыка:", e); }
+    // голос и музыка без звуков ролика — для правок готового ролика (звуки берутся из нового кода)
+    const base = pcm.slice();
     let scene = null;
     // только творческий ролик: простого режима больше нет (так решил Юрий)
     const creativeLeft = !PLAN || !PLAN.usage || PLAN.usage.creativeLeft > 0;
@@ -2904,7 +2955,7 @@ async function videoButton(btn, text, msg, opt = {}) {
     if (!creativeLeft && PLAN.usage.needReg) throw new Error(LL("ролики откроются, когда вы сохраните аккаунт: ⚙️ → придумайте имя и пароль", "videos unlock once you save your account: ⚙️ → choose a name and password"));
     if (!creativeLeft) throw new Error(LL("ролики на этот период закончились", "no videos left for this period"));
     for (let attempt = 1; !scene; attempt++) {
-      try { scene = await makeCreativeScene({ emoji, title, subs, words, timing, speech, duration: pcm.length / VRATE, outro, photos }, label); }
+      try { scene = await makeCreativeScene({ emoji, title, subs, words, timing, speech, duration: pcm.length / VRATE, outro, photos, own: !!own }, label); }
       catch (e) {
         console.warn("Творческий режим, попытка " + attempt + ":", e);
         if (/аккаунт|account|закончил|left|лимит|limit/i.test(e.message || "")) { loadPlan(); throw e; }
@@ -2913,22 +2964,25 @@ async function videoButton(btn, text, msg, opt = {}) {
       }
     }
     // звуки: в творческом ролике — те, что Claude придумал под анимацию; иначе — стандартный набор
-    if (sfxOn()) {
-      if (scene && scene.sfx) { for (let i = 0; i < scene.sfx.length && i < pcm.length; i++) pcm[i] += scene.sfx[i]; addSfxOutro(pcm, speech, outro); }
-      else addSfx(pcm, subs, speech, outro, photos.length);
-      let peak = 0; for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm[i]));
-      if (peak > 0.98) { const k = 0.98 / peak; for (let i = 0; i < pcm.length; i++) pcm[i] *= k; }
-    }
+    mixSceneSound(pcm, scene, subs, speech, outro, photos.length, !!own);
     label("⏳ 0%");
     let blob;
     const tEnc = Date.now();
     try { blob = await encodeVideo(scene, pcm, (k) => label(`⏳ ${Math.round(k * 100)}%`)); }
     finally { if (scene.destroy) scene.destroy(); }
-    if (scene.log) scene.log(`видео собрано за ${Math.round((Date.now() - tEnc) / 1000)} с; озвучка заняла ${tVoice} с; всего ${Math.round((Date.now() - tStart) / 1000)} с`);
+    if (scene.log) scene.log(`видео собрано за ${Math.round((Date.now() - tEnc) / 1000)} с; ${own ? "своя запись" : "озвучка"} заняла ${tVoice} с; всего ${Math.round((Date.now() - tStart) / 1000)} с`);
     if (scene.meta) scene.meta({ buildSec: Math.round((Date.now() - tStart) / 1000) });
     const name = (title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Ответ") + (blob.type.includes("webm") ? ".webm" : ".mp4");
     btn._ready = new File([blob], name, { type: blob.type });
-    btn._ctx = { title, text, msg, emoji };
+    btn._ctx = { title, text, msg, emoji, btn };
+    // для правок: код, задание, стиль — в разговоре; голос и музыка — в хранилище на устройстве
+    if (msg && scene.code) {
+      msg.vid = { id: CUR_VID, code: scene.code, style: scene.style || "", brief: { title, emoji, subs, words, speech }, timing, outro, own: !!own, dur: pcm.length / VRATE, edits: 0 };
+      delete msg.vidId;
+      try { await VDB.put("pcm:" + CUR_VID, pcmToBlob(base)); } catch (e) { console.warn("Звук ролика не сохранился:", e); }
+      save();
+      showEditBtn(btn, msg);
+    }
     if (IS_APPLE || me().admin || me().creative) {
       let peak = 0; for (let i = 0; i < pcm.length; i += 64) { const x = Math.abs(pcm[i]); if (x > peak) peak = x; }
       const a = (await audioInFile(blob)) + (peak > 0.02 ? "" : "-silent");
@@ -2938,7 +2992,7 @@ async function videoButton(btn, text, msg, opt = {}) {
       const row = btn.closest(".msg-actions"), n = row && row.nextElementSibling, prev = n && n.classList.contains("vid-note") ? n.textContent : "";
       vidNote(btn, (prev ? prev + " · " : "") + scene.styleNote);
     }
-    track("Видео", { mode: scene.frame ? "творческое" : "обычное", sec: Math.round(pcm.length / VRATE) });
+    track("Видео", { mode: scene.frame ? "творческое" : "обычное", sec: Math.round(pcm.length / VRATE), own: !!own });
     btn.disabled = false;
     label("✈️ Отправить");
     btn.classList.add("ready");
@@ -2956,6 +3010,222 @@ async function videoButton(btn, text, msg, opt = {}) {
     vidNote(btn, "⚠️ " + LL("Видео не получилось: ", "The video didn't work out: ") + (err.message || err));
     videoDone(false, "");
   } finally { VIDEO_BUSY = false; waitNote(btn, false); wakeOff(); }
+}
+
+// звуки ролика поверх голоса и музыки: в творческом — придуманные под анимацию, иначе стандартный набор;
+// под своей записью заказчика звуки ролика вдвое тише обычного
+function mixSceneSound(pcm, scene, subs, speech, outro, nPhotos, own) {
+  if (!sfxOn()) return;
+  const k = own ? 0.5 : 1;
+  if (scene && scene.sfx) { for (let i = 0; i < scene.sfx.length && i < pcm.length; i++) pcm[i] += scene.sfx[i] * k; addSfxOutro(pcm, speech, outro); }
+  else if (k === 1) addSfx(pcm, subs, speech, outro, nPhotos);
+  else { const tmp = new Float32Array(pcm.length); addSfx(tmp, subs, speech, outro, nPhotos); for (let i = 0; i < pcm.length; i++) pcm[i] += tmp[i] * k; }
+  let peak = 0; for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm[i]));
+  if (peak > 0.98) { const g = 0.98 / peak; for (let i = 0; i < pcm.length; i++) pcm[i] *= g; }
+}
+
+/* ===== Правки готового ролика: заказчик пишет все замечания одним сообщением, тот же код правится точечно ===== */
+const VID_EDITS = 3;
+// кнопка «Внести правки» под роликом (если у ролика сохранены код и звук)
+function showEditBtn(btn, msg) {
+  const row = btn && btn.closest(".msg-actions"), bub = row && row.parentElement;
+  if (!bub || !msg || !msg.vid || !msg.vid.code) return;
+  let b = bub.querySelector(".vid-edit");
+  if (!b) { b = el("button", "offer-vid vid-edit"); b.type = "button"; bub.append(b); }
+  const left = VID_EDITS - (msg.vid.edits || 0);
+  b.textContent = left > 0 ? T("✏️ Внести правки") : T("Правки этого ролика закончились (3 из 3)");
+  b.disabled = left <= 0;
+  b.onclick = () => openEditBox(btn, msg);
+}
+// после перезагрузки: кнопка появляется, только если на устройстве остался звук ролика
+function restoreEditBtn(btn, msg) {
+  if (!msg || !msg.vid || !msg.vid.code) return;
+  VDB.has("pcm:" + msg.vid.id).then((ok) => { if (ok && btn.isConnected) showEditBtn(btn, msg); }).catch(() => {});
+}
+function openEditBox(btn, msg) {
+  if (VIDEO_BUSY) { toast("Подождите, видео ещё собирается"); return; }
+  const bub = btn.closest(".msg-actions").parentElement, eb = bub.querySelector(".vid-edit");
+  if (bub.querySelector(".vid-edit-box")) return;
+  const box = el("div", "vid-edit-box");
+  const warn = el("p", "vid-edit-warn"); warn.textContent = T("Напишите все правки сразу, одним сообщением. Ролик пересобирается целиком за один раз.");
+  const ta = el("textarea", "vid-edit-text"); ta.rows = 4; ta.placeholder = T("Например: фон светлее, заголовок крупнее, на 10-й секунде покажите кошку");
+  const go = el("button", "btn btn-primary"); go.type = "button"; go.textContent = T("Отправить правки");
+  const no = el("button", "btn btn-ghost"); no.type = "button"; no.textContent = T("Отмена");
+  const row = el("div", "vid-edit-row"); row.append(go, no);
+  box.append(warn, ta, row);
+  if (eb) { eb.hidden = true; eb.after(box); } else bub.append(box);
+  const close = () => { box.remove(); if (eb) eb.hidden = false; };
+  no.onclick = close;
+  go.onclick = () => {
+    const notes = ta.value.trim();
+    if (!notes) { toast(T("Напишите, что поправить")); ta.focus(); return; }
+    close();
+    editVideo(btn, msg, notes);
+  };
+  ta.focus();
+}
+async function editVideo(btn, msg, notes) {
+  const V = msg && msg.vid;
+  if (!V || !V.code) return;
+  if (VIDEO_BUSY) { toast("Подождите, видео ещё собирается"); return; }
+  if ((V.edits || 0) >= VID_EDITS) { toast(T("Правки этого ролика закончились (3 из 3)")); return; }
+  VIDEO_BUSY = true;
+  askNotify(); wakeOn(); waitNote(btn, true);
+  const prev = btn._ready || null, eb = btn.closest(".msg-actions").parentElement.querySelector(".vid-edit");
+  if (eb) eb.disabled = true;
+  btn.disabled = true;
+  const label = (s) => { btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
+  const n = (V.edits || 0) + 1, b = V.brief;
+  try {
+    const raw = await VDB.get("pcm:" + V.id);
+    if (!raw) throw new Error(T("звук ролика не сохранился на этом устройстве"));
+    const base = await blobToPcm(raw);
+    const photos = await chatPhotos(msg);
+    // правка засчитывается сразу (прослойка считает её на первом обращении к модели)
+    CUR_VID = V.id + "e" + n; CUR_EDIT_OF = V.id;
+    V.edits = n; save();
+    const scene = await makeCreativeScene({ emoji: b.emoji, title: b.title, subs: b.subs, words: b.words, timing: V.timing || [], speech: b.speech, duration: V.dur, outro: V.outro, photos, own: V.own },
+      label, { edit: { code: V.code, style: V.style, notes } });
+    // тот же голос, музыка и тайминг; звуки — из исправленного кода
+    const pcm = base.slice();
+    mixSceneSound(pcm, scene, b.subs, b.speech, V.outro, photos.length, V.own);
+    label("⏳ 0%");
+    let blob;
+    try { blob = await encodeVideo(scene, pcm, (k) => label(`⏳ ${Math.round(k * 100)}%`)); }
+    finally { if (scene.destroy) scene.destroy(); }
+    if (scene.log) scene.log(`правка ${n}: видео собрано`);
+    const name = (b.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Ответ") + (blob.type.includes("webm") ? ".webm" : ".mp4");
+    btn._ready = new File([blob], name, { type: blob.type });
+    btn._ctx = { title: b.title, text: textOf(msg), msg, emoji: b.emoji, btn };
+    V.code = scene.code; V.style = scene.style || V.style;
+    // ссылка вела на прежнюю версию: новую загрузим при отправке
+    delete msg.vidId;
+    save();
+    btn.classList.add("ready");
+    label("✈️ Отправить");
+    vidNote(btn, T(`✏️ Правки внесены (${n} из ${VID_EDITS})`));
+    videoDone(true, b.title);
+  } catch (err) {
+    console.error(err);
+    if (/аккаунт|account|закончил|left|лимит|limit|правок/i.test(err.message || "")) toast(err.message);
+    btn._ready = prev;
+    label(prev ? "✈️ Отправить" : "🎬 Видео");
+    vidNote(btn, "⚠️ " + T("Правки не получились, остался прежний ролик."));
+    videoDone(false, "");
+  } finally {
+    CUR_EDIT_OF = null; btn.disabled = false; VIDEO_BUSY = false; waitNote(btn, false); wakeOff();
+    showEditBtn(btn, msg);
+  }
+}
+
+/* ===== Звук роликов на устройстве: своя запись заказчика и голос с музыкой готового ролика (для правок) ===== */
+const VDB = {
+  db: null, wait: null,
+  open() {
+    if (this.wait) return this.wait;
+    return (this.wait = new Promise((res) => {
+      try {
+        const r = indexedDB.open("pomoshnik-vid", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("a", { keyPath: "k" }).createIndex("t", "t");
+        r.onsuccess = () => { this.db = r.result; res(this.db); };
+        r.onerror = r.onblocked = () => res(null);
+      } catch (_) { res(null); }
+    }));
+  },
+  async put(k, blob) {
+    const db = await this.open(); if (!db) throw new Error("хранилище недоступно");
+    await new Promise((res, rej) => {
+      const tx = db.transaction("a", "readwrite"), st = tx.objectStore("a");
+      st.put({ k, blob, t: Date.now() });
+      // храним не больше 16 записей (звук последних роликов и записей), старые удаляем
+      const c = st.count();
+      c.onsuccess = () => { let extra = c.result - 16; if (extra > 0) st.index("t").openCursor().onsuccess = (e) => { const cur = e.target.result; if (cur && extra-- > 0) { cur.delete(); cur.continue(); } }; };
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    });
+  },
+  async get(k) {
+    const db = await this.open(); if (!db) return null;
+    return new Promise((res) => { try { const r = db.transaction("a").objectStore("a").get(k); r.onsuccess = () => res(r.result ? r.result.blob : null); r.onerror = () => res(null); } catch (_) { res(null); } });
+  },
+  async has(k) {
+    const db = await this.open(); if (!db) return false;
+    return new Promise((res) => { try { const r = db.transaction("a").objectStore("a").count(k); r.onsuccess = () => res(r.result > 0); r.onerror = () => res(false); } catch (_) { res(false); } });
+  },
+};
+// PCM (VRATE, моно) ↔ 16-битный блоб: вдвое меньше места
+function pcmToBlob(pcm) {
+  const a = new Int16Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) a[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32767)));
+  return new Blob([a.buffer], { type: "application/octet-stream" });
+}
+async function blobToPcm(b) {
+  const a = new Int16Array(await b.arrayBuffer()), out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = a[i] / 32767;
+  return out;
+}
+// запись → PCM нужной частоты, моно
+async function decodeToRate(blob, rate) {
+  const buf = await blob.arrayBuffer();
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  let au;
+  try { au = await ac.decodeAudioData(buf); } finally { try { ac.close && ac.close(); } catch (_) {} }
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(au.duration * rate)), rate);
+  const src = off.createBufferSource(); src.buffer = au; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+// громкость записи по окнам step секунд (RMS) — для уточнения границ фраз по тишине
+function rmsEnv(pcm, rate, step) {
+  const n = Math.max(1, Math.round(rate * step)), out = new Float32Array(Math.ceil(pcm.length / n));
+  for (let j = 0; j < out.length; j++) { let s = 0, c = 0; for (let i = j * n; i < Math.min(pcm.length, (j + 1) * n); i += 4) { s += pcm[i] * pcm[i]; c++; } out[j] = Math.sqrt(s / Math.max(1, c)); }
+  return out;
+}
+function pcmWav(pcm, rate) {
+  const wav = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); wav.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt "); wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true); wav.setUint16(22, 1, true); wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true);
+  wav.setUint16(32, 2, true); wav.setUint16(34, 16, true); w(36, "data"); wav.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) wav.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+  return new Blob([wav.buffer], { type: "audio/wav" });
+}
+// разбор записи в Gemini через прослойку: язык и фразы с временем; звук уходит 16 кГц моно WAV (до 120 с ≈ 3,8 МБ)
+async function voiceParse(blob) {
+  const p16 = await decodeToRate(blob, 16000);
+  const d = await apiPost("/voice-parse", { audio: await toBase64(pcmWav(p16, 16000)), mime: "audio/wav", sec: +(p16.length / 16000).toFixed(2) });
+  const ph = vtCleanPhrases(d.phrases, p16.length / 16000);
+  if (!ph.length) throw new Error(T("в записи не нашлось речи"));
+  return { lang: String(d.lang || ""), phrases: ph };
+}
+// своя озвучка из вложения: запись разбирается, становится ответом в разговоре и сразу идёт в ролик
+async function ownVoiceVideo(au) {
+  const bubble = el("div", "msg assistant"), body = el("div", "md typing");
+  body.textContent = T("🎙 Разбираю запись…");
+  bubble.append(body); $("#messages").append(bubble); scrollDown();
+  setBusy(true);
+  try {
+    const k = "ua:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    await VDB.put(k, au.file);
+    const d = await voiceParse(au.file);
+    const text = "🎙 " + d.phrases.map((x) => x.text).join(" ");
+    const msg = { role: "assistant", content: [{ type: "text", text }], ownVoice: { k, name: au.name, lang: d.lang, phrases: d.phrases, dur: au.dur } };
+    body.classList.remove("typing"); body.innerHTML = md(text);
+    CHAT.messages.push(msg);
+    const acts = actions(text, msg); bubble.append(acts);
+    await save();
+    // заголовок заставки — как у обычных роликов: название разговора, которое модель придумывает по тексту;
+    // пока его нет, вместо имени файла — начало записи (как текст вопроса в обычном разговоре)
+    if (!CHAT.renamed && CHAT.title === au.name) CHAT.title = d.phrases[0].text.slice(0, 60);
+    await Promise.race([autoTitle(CHAT), new Promise((r) => setTimeout(r, 8000))]);
+    setBusy(false);
+    const vb = acts.querySelector(".vid-btn");
+    if (vb) videoButton(vb, text, msg, { autoShare: true });
+  } catch (e) {
+    body.classList.remove("typing");
+    bubble.className = "msg err";
+    bubble.textContent = T("Запись не получилось разобрать: ") + ((e && e.message) || e);
+    // вопрос без ответа убираем из контекста, как при ошибке ответа
+    if (CHAT.messages.length && CHAT.messages[CHAT.messages.length - 1].role === "user") { CHAT.messages.pop(); await save(); }
+  } finally { setBusy(false); }
 }
 
 function downloadFile(file) {
@@ -3059,6 +3329,10 @@ function openShare(file, ctx = {}) {
     downloadFile(file);
     toast(mobile ? LL("Ролик сохраняется в «Загрузки», он появится и в галерее", "Saving to Downloads, it will also appear in your gallery") : LL("Ролик скачивается", "Downloading the video"));
   };
+  // правки готового ролика: та же кнопка, что под роликом в разговоре
+  const ed = $("#share-edit");
+  ed.hidden = !(ctx.btn && msg && msg.vid && msg.vid.code && (msg.vid.edits || 0) < VID_EDITS);
+  ed.onclick = () => { navBack(); openEditBox(ctx.btn, msg); };
   renderAud(S, msg);
   renderPageMaker(S, msg, ctx);
   openVSheet("share-sheet");
@@ -3708,6 +3982,66 @@ function vtCost(calls, cfg) {
     tin += c.in || 0; tout += c.out || 0; if (c.est) est = true;
   }
   return { usd: +usd.toFixed(4), rub: +(usd * cfg.usdRub).toFixed(2), in: tin, out: tout, est };
+}
+// моменты, которые арт-директор просит пересмотреть: строка «СМОТРЕТЬ: 12.4, 13.0» (до 12) и моменты, названные в ответе
+// дефектными («12.4 с: …») вне блоков замен; в пределах ролика, без повторов, по времени, не больше 16
+function vtLookTimes(txt, speech) {
+  const s = String(txt || ""), out = [];
+  const add = (x) => { const t = +String(x).replace(",", "."); if (Number.isFinite(t) && t >= 0 && t <= speech && !out.some((y) => Math.abs(y - t) < 0.05)) out.push(+t.toFixed(2)); };
+  const look = s.match(/СМОТРЕТЬ\s*:\s*([^\n]*)/i);
+  if (look) (look[1].match(/\d+(?:[.,]\d+)?/g) || []).slice(0, 12).forEach(add);
+  const free = s.replace(/<<<[\s\S]*?>>>/g, " ").replace(/СМОТРЕТЬ\s*:[^\n]*/gi, " ");
+  for (const m of free.matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:с|сек|s)(?![а-яёa-z])/gi)) add(m[1]);
+  return out.slice(0, 16).sort((a, b) => a - b);
+}
+// своя озвучка: фразы от разбора записи → по времени, в пределах записи, без пустых и наложений
+function vtCleanPhrases(list, dur) {
+  const out = [];
+  (Array.isArray(list) ? list : []).map((p) => ({ t0: +(p && p.t0), t1: +(p && p.t1), text: String((p && p.text) || "").replace(/\s+/g, " ").trim() }))
+    .filter((p) => p.text && Number.isFinite(p.t0) && Number.isFinite(p.t1)).sort((a, b) => a.t0 - b.t0)
+    .forEach((p) => {
+      let t0 = Math.max(0, Math.min(dur, p.t0)), t1 = Math.max(0, Math.min(dur, p.t1));
+      const prev = out[out.length - 1];
+      if (prev && t0 < prev.t1) t0 = prev.t1;
+      if (t1 - t0 < 0.15) t1 = Math.min(dur, t0 + Math.max(0.15, 0.06 * p.text.length));
+      if (t1 > t0) out.push({ t0: +t0.toFixed(2), t1: +t1.toFixed(2), text: p.text });
+    });
+  return out;
+}
+// уточнение границ фраз по тишине записи: env — громкость по окнам step секунд;
+// начало фразы — к концу ближайшей тишины в окне ±0,4 с, конец — к её началу; без тишины рядом граница не двигается
+function vtSnapPhrases(list, env, step, dur) {
+  if (!env || !env.length || !list.length) return list;
+  const sorted = Array.from(env).sort((a, b) => a - b), p90 = sorted[Math.floor(sorted.length * 0.9)];
+  if (!(p90 > 0)) return list;
+  const thr = p90 * 0.12, W = Math.round(0.4 / step), q = (i) => env[i] < thr;
+  const snap = (t, start) => {
+    const c = Math.round(t / step);
+    let hit = -1;
+    for (let d = 0; d <= W && hit < 0; d++) for (const i of d ? [c - d, c + d] : [c]) if (i >= 0 && i < env.length && q(i)) { hit = i; break; }
+    if (hit < 0) return t;
+    let i = hit;
+    if (start) { while (i + 1 < env.length && q(i + 1) && i + 1 - c < W) i++; return (i + 1) * step; }
+    while (i - 1 >= 0 && q(i - 1) && c - (i - 1) < W) i--;
+    return i * step;
+  };
+  const out = list.map((p) => {
+    const t0 = snap(p.t0, true), t1 = snap(p.t1, false);
+    return t1 - t0 >= 0.3 ? { t0, t1, text: p.text } : { ...p };
+  });
+  for (let i = 0; i < out.length; i++) {
+    out[i].t0 = Math.max(0, Math.min(dur, out[i].t0)); out[i].t1 = Math.max(out[i].t0 + 0.1, Math.min(dur, out[i].t1));
+    if (i && out[i].t0 < out[i - 1].t1) out[i].t0 = out[i - 1].t1;
+    out[i].t0 = +out[i].t0.toFixed(2); out[i].t1 = +Math.max(out[i].t0 + 0.1, out[i].t1).toFixed(2);
+  }
+  return out;
+}
+// тайминг своей записи в том же виде, что после озвучки: фразы (subs) и слова, разложенные внутри фразы пропорционально
+function vtVoiceTiming(list, speech) {
+  const subs = list.map((p) => ({ t0: p.t0, t1: Math.min(speech, p.t1), text: p.text[0].toUpperCase() + p.text.slice(1) }));
+  const words = [];
+  subs.forEach((s) => words.push(...vtPropWords(s.text, s.t0, s.t1)));
+  return { subs, words };
 }
 // VT-END
 
@@ -5061,7 +5395,8 @@ k.when('слово', n) → секунда, когда в озвучке зву�
 - Звуки подчёркивают события на экране: появление предмета, смена сцены, набегающее число, печатающийся текст, итог. Ставь их точно в те моменты, когда это происходит в draw.
 - Главное — голос, под ним ещё будет музыка: громкость 0.08…0.2, в среднем не чаще одного звука в 1–1,5 с (серия тиков у счётчика — один звук). Финальную заставку озвучивает приложение.`;
 
-let CUR_VID = null;
+// CUR_EDIT_OF: номер исходного ролика, когда идут правки готового ролика (прослойка считает правки отдельно)
+let CUR_VID = null, CUR_EDIT_OF = null;
 // стиль творческого ролика: библиотека styles/<id>/lib.js + инструкция doc.md (на время одного ролика)
 let STYLE_RUN = null;
 const _extractCode = (...a) => extractCode(...a);
@@ -5084,7 +5419,7 @@ function servedModel(m) {
 async function directorCall(messages, onChars, model, system, ctl) {
   const r = await fetch(CFG.proxy + "/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user: SESSION.user, password: SESSION.password, model: model || creativeModel(), web: false, purpose: "video", videoId: CUR_VID, system: system || (STYLE_RUN && STYLE_RUN.sys) || DIRECTOR_PROMPT, messages, bg: true }),
+    body: JSON.stringify({ user: SESSION.user, password: SESSION.password, model: model || creativeModel(), web: false, purpose: "video", videoId: CUR_VID, ...(CUR_EDIT_OF ? { editOf: CUR_EDIT_OF } : {}), system: system || (STYLE_RUN && STYLE_RUN.sys) || DIRECTOR_PROMPT, messages, bg: true }),
   });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "Claude не ответил"); }
   // сервер пишет код сам и отдаёт номер задания: забираем текст по кускам.
@@ -5142,21 +5477,25 @@ function extractCode(s) {
 }
 
 // точечные замены от арт-директора: блоки <<< старое === новое >>>; старый фрагмент должен встречаться в коде ровно один раз
-function applyPatches(code, txt) {
-  let out = code, applied = 0, failed = 0;
+// max: сколько замен применять за раз (остальные пропускаются и считаются в skipped)
+function applyPatches(code, txt, max) {
+  let out = code, applied = 0, failed = 0, skipped = 0;
   const re = /<<<[ \t]*\r?\n([\s\S]*?)\r?\n===[ \t]*\r?\n([\s\S]*?)\r?\n?>>>/g;
   let m;
   while ((m = re.exec(String(txt || "")))) {
+    if (max && applied + failed >= max) { skipped++; continue; }
     const from = m[1], to = m[2];
     const i = from ? out.indexOf(from) : -1;
     if (i < 0 || out.indexOf(from, i + 1) >= 0) { failed++; continue; }
     out = out.slice(0, i) + to + out.slice(i + from.length);
     applied++;
   }
-  return { code: out, applied, failed };
+  return { code: out, applied, failed, skipped };
 }
 
-async function makeCreativeScene(v, label) {
+// opt.edit: { code, style, notes } — правки готового ролика: тот же код правится точечно по замечаниям заказчика
+async function makeCreativeScene(v, label, opt = {}) {
+  const ED = opt.edit || null;
   const brief = {
     title: v.title, emojiMain: v.emoji, speech: v.speech, app: appName(), o1: T("Спросите о своём"), o2: T(`в «${appName()}»`),
     subs: v.subs.map((s) => ({ t0: +s.t0.toFixed(2), t1: +s.t1.toFixed(2), text: s.text })),
@@ -5178,14 +5517,22 @@ async function makeCreativeScene(v, label) {
     brief.subs.length > 14 ? `Фраз много — объединяй соседние в 8–14 сцен и держи код компактным.` : ``,
     // язык надписей = язык озвучки (английский, индонезийский, малайский…); правила стилей «по-русски» тогда не действуют
     !/[а-яё]/i.test(brief.subs.map((s) => s.text).join(" ")) ? `ВАЖНО: озвучка не на русском — весь текст на экране (заголовки, подписи, надписи) пиши только на том же языке, что и озвучка. Если в правилах стиля сказано «по-русски» или «в рублях», здесь это значит: на языке озвучки, валюта как в тексте.` : ``,
+    // своя озвучка заказчика: одна служебная фраза (DIRECTOR_PROMPT и правила стилей не меняются)
+    v.own ? `Озвучка готовая (запись заказчика) и может быть диалогом на несколько голосов: ролик делается под её тайминг, а в паузах между репликами действие на экране продолжается.` : ``,
     `Придумай идею и запрограммируй ролик.`,
   ].join("\n");
-  const mode = creativeStyle();
+  const mode = ED ? ED.style || "" : creativeStyle();
   const log = { id: CUR_VID, at: new Date().toISOString(), model: creativeModel(), steps: [], mode: mode || "standard", style: "", sec: Math.round(v.speech), timing: (v.timing || []).join(", "), calls: [] };
+  if (ED) log.edit = true;
+  if (v.own) log.own = true;
   const T0 = Date.now(), sec = () => Math.round((Date.now() - T0) / 1000);
-  // бюджет на работу Claude: после него правки и новые круги кадров пропускаются, берём лучшее, что есть (первый просмотр кадров идёт всегда)
-  // SHOT_ROUNDS: до 3 кругов «кадры → арт-директор → правка → проверка», по SHOT_N кадров на круг
-  const BUDGET = 900, SHOTS_CAP = 300, SHOT_ROUNDS = 3, SHOT_N = 16;
+  // бюджет на работу Claude: после него правки и новые круги кадров пропускаются, берём лучшее, что есть (первый просмотр кадров идёт всегда);
+  // растёт с длиной речи: 900 с до 20 с речи, 1500 с для минутного ролика
+  // SHOT_ROUNDS: до 4 кругов «кадры → арт-директор → правка → проверка» (правки заказчика: до 2);
+  // SHOT_N кадров на круг: 16 при речи до 20 с, дальше ~кадр на 2,6 с, потолок SHOT_MAX (минутный ролик ≈ 31)
+  const SP = v.speech;
+  const BUDGET = Math.round(900 + 600 * Math.min(1, Math.max(0, (SP - 20) / 40))), SHOTS_CAP = 300, SHOT_ROUNDS = ED ? 2 : 4, SHOT_MAX = 32;
+  const SHOT_N = SP <= 20 ? 16 : Math.min(SHOT_MAX, 16 + Math.round((SP - 20) / 2.6));
   // журнал ролика: последний — в creativeLog, последние 30 — в creativeLogs (на этом устройстве)
   const saveLog = () => {
     try { log.cost = vtCost(log.calls); } catch (_) {}
@@ -5198,9 +5545,9 @@ async function makeCreativeScene(v, label) {
     } catch (_) {}
   };
   const note = (x) => { log.steps.push(`[${sec()} с] ${x}`); saveLog(); };
-  // все платные обращения идут через call: считаем их (прослойка разрешает не больше 9 на ролик) и токены
+  // все платные обращения идут через call: считаем их (прослойка разрешает не больше 12 на ролик и 8 на правку) и токены
   let calls = 0;
-  const MAXC = 9;
+  const MAXC = ED ? 8 : 12;
   const call = async (what, m, model, system, onChars, capSec) => {
     calls++;
     const ctl = { cancel: false }, timer = capSec ? setTimeout(() => (ctl.cancel = true), capSec * 1000) : null;
@@ -5314,10 +5661,52 @@ async function makeCreativeScene(v, label) {
     return code;
   };
   let sb = new Sandbox();
+  // в переписку идёт код без библиотеки стиля (она большая и неизменная)
+  const shownOf = (c) => style && c.startsWith(style.lib) ? c.slice(style.lib.length).replace(/^\n+/, "") : c;
+  const PATCH_FMT = `<<<
+точный фрагмент текущего кода, целые строки
+===
+новый фрагмент
+>>>`;
+  // точечные замены от модели (правки заказчика и исправления после них): ответ в переписку, замены — к текущему коду
+  const patchWrite = async (what, cur, fast) => {
+    const { text: txt, stop, err: jerr } = await call(what, msgs, fast && !me().opusOnly ? "claude-sonnet-5-5" : "claude-opus-5-5", null, (n) => label(`✨ ${what} ${Math.min(99, Math.round(n / 120))}%`));
+    cut = stop === "max_tokens";
+    msgs.push({ role: "assistant", content: txt });
+    const p = applyPatches(cur, txt);
+    note(`${what}: ${txt.length} симв., замены: применено ${p.applied}, не найдено ${p.failed}${cut ? ", оборвался по длине" : ""}${jerr ? ", сервер: " + jerr : ""}`);
+    return p;
+  };
   try {
     await sendPhotos(sb);
+    let code;
+    if (ED) {
+      // правки заказчика: тот же код, точечные замены по его замечаниям; голос, музыка и тайминг прежние
+      if (ED.style && !style) throw new Error("стиль ролика не загрузился");
+      const cur = style ? style.lib + "\n\n" + ED.code : ED.code;
+      msgs.length = 0;
+      msgs.push({ role: "user", content: [
+        `Готовый ролик 9:16 заказчик посмотрел и прислал правки. Тема: ${v.emoji} ${v.title}. Длительность речи: ${v.speech.toFixed(1)} с (k.duration).`,
+        `Фразы озвучки с таймингом (секунды):`,
+        ...brief.subs.map((s) => `[${s.t0.toFixed(2)}–${s.t1.toFixed(2)}] ${s.text}`),
+        `Текущий код ролика:`, FENCE + "js\n" + ED.code + "\n" + FENCE,
+        `Замечания заказчика (дословно):`, String(ED.notes || "").trim(),
+        `Внеси именно эти замечания, каждое, точечными заменами в коде и ничего другого не меняй: голос, музыка и тайминг остаются прежними, код не пишется заново. Пришли только замены, каждую строго в таком виде:`,
+        PATCH_FMT,
+      ].join("\n") });
+      label("✏️ Правки…");
+      let p = await patchWrite("Правки заказчика", cur);
+      // часть замен не нашлась: один раз просим прислать их заново к текущему коду
+      if (p.failed && calls < MAXC - SHOT_ROUNDS) {
+        msgs.push({ role: "user", content: `${p.applied ? `Применено замен: ${p.applied}. ` : ""}Не нашлось в коде замен: ${p.failed}. Фрагмент между <<< и === должен дословно совпадать с целыми строками текущего кода и встречаться в нём один раз. Пришли заново только ненайденные замены в том же виде. Текущий код:\n${FENCE}js\n${shownOf(p.code)}\n${FENCE}` });
+        const p2 = await patchWrite("Правки заказчика, повтор", p.code);
+        p = { code: p2.code, applied: p.applied + p2.applied, failed: p2.failed };
+      }
+      if (!p.applied) throw new Error("правки не удалось внести в код");
+      code = p.code;
+    } else {
     label("✨ Идея…");
-    let code = await write("Код");
+    code = await write("Код");
     // ответ без кода (переспросил, начал рассуждать, оборвался до кода) — просим ещё раз, строго кодом
     for (let a = 0; !code && a < 2 && calls < MAXC - SHOT_ROUNDS; a++) {
       const last = String(msgs[msgs.length - 1].content || "");
@@ -5327,6 +5716,7 @@ async function makeCreativeScene(v, label) {
       code = await write(`Код, попытка ${a + 2}`);
     }
     if (!code) throw new Error("Claude не прислал код");
+    }
     // запуск и автопроверка: до двух исправлений, запоминаем лучший вариант
     // точки проверки: каждые 0,5 с, но не больше ~120 на ролик
     const step = Math.max(0.5, v.speech / 120);
@@ -5358,56 +5748,74 @@ async function makeCreativeScene(v, label) {
       if (!r.problem || round === 2) break;
       if (best && sec() - budget0 > BUDGET) { note("время вышло — беру лучший вариант"); break; }
       if (calls >= MAXC - SHOT_ROUNDS) { note("правки: последние обращения оставлены для кругов просмотра кадров"); break; }
-      msgs.push({ role: "user", content: r.problem + "\nИсправь и пришли код целиком." });
-      code = (await write("Правка", true)) || code;
+      if (ED) {
+        // после правок заказчика код чиним тоже точечно, не переписывая ролик
+        msgs.push({ role: "user", content: r.problem + `\nИсправь точечными заменами в том же виде, код целиком не присылай. Текущий код:\n${FENCE}js\n${shownOf(code)}\n${FENCE}` });
+        const p = await patchWrite("Правка", code, true);
+        if (p.applied) code = p.code;
+      } else {
+        msgs.push({ role: "user", content: r.problem + "\nИсправь и пришли код целиком." });
+        code = (await write("Правка", true)) || code;
+      }
     }
-    if (!best) throw new Error("код ролика не заработал");
+    if (!best) throw new Error(ED ? "правка сломала ролик" : "код ролика не заработал");
     // круги арт-директора: кадры → OK или правка → проверка → кадры исправленного кода
-    // моменты кадров: когда звучат названные предметы (+0,7 с), середины фраз, начало и конец, остальное равномерно; без дублей, по времени
+    // моменты кадров: начало и конец, когда звучат названные предметы (+0,7 с), моменты, которые арт-директор попросил пересмотреть
+    // или назвал дефектными, середины фраз, через 0,2 с после начала каждой фразы (после склейки), середины пауз длиннее 1,5 с,
+    // остальное равномерно; без дублей, по времени
     const end = Math.max(0.8, +(v.speech - 0.4).toFixed(2)), GAP = 0.25;
-    const shotT = (() => {
-      const pts = [{ t: 0.8, p: 3 }, { t: end, p: 3 }];
+    const shotTimes = (extra) => {
+      const N = Math.min(SHOT_MAX, SHOT_N + extra.length);
+      const pts = [{ t: 0.8, p: 4 }, { t: end, p: 4 }];
+      for (const t of extra) pts.push({ t: +(+t).toFixed(2), p: 3 });
       for (const x of check) if (x.t != null) pts.push({ t: Math.min(end, +(x.t + 0.7).toFixed(2)), p: 2 });
-      for (const s of brief.subs) pts.push({ t: +((s.t0 + s.t1) / 2).toFixed(2), p: 1 });
+      brief.subs.forEach((s, i) => {
+        pts.push({ t: +((s.t0 + s.t1) / 2).toFixed(2), p: 1 });
+        if (i) pts.push({ t: +(s.t0 + 0.2).toFixed(2), p: 1 });
+        const nx = brief.subs[i + 1];
+        if (nx && nx.t0 - s.t1 > 1.5) pts.push({ t: +((s.t1 + nx.t0) / 2).toFixed(2), p: 1 });
+      });
       const list = [];
       pts.filter((x) => Number.isFinite(x.t) && x.t >= 0.8 && x.t <= end).sort((a, b) => b.p - a.p || a.t - b.t)
         .forEach((x) => { if (!list.some((y) => Math.abs(y.t - x.t) < GAP)) list.push(x); });
       list.sort((a, b) => a.t - b.t);
       // лишние: убираем менее важные, начиная с тех, что ближе всего к соседям
-      while (list.length > SHOT_N) {
+      while (list.length > N) {
         const pmin = Math.min(...list.map((x) => x.p));
         let k = -1, dk = Infinity;
         list.forEach((x, i) => { if (x.p !== pmin) return; const d = Math.min(i ? x.t - list[i - 1].t : Infinity, i < list.length - 1 ? list[i + 1].t - x.t : Infinity); if (d < dk) { dk = d; k = i; } });
         list.splice(k, 1);
       }
       // недостающие: равномерно, в середину самого большого промежутка
-      while (list.length < SHOT_N) {
+      while (list.length < N) {
         let k = -1, gk = 0;
         for (let i = 1; i < list.length; i++) if (list[i].t - list[i - 1].t > gk) { gk = list[i].t - list[i - 1].t; k = i; }
         if (k < 0 || gk < 2 * GAP) break;
         list.splice(k, 0, { t: +((list[k - 1].t + list[k].t) / 2).toFixed(2), p: 0 });
       }
       return list.map((x) => x.t);
-    })();
+    };
+    let extra = [];
     let good = best.code, goodN = best.n, goodMiss = best.miss || [];
     await sb.load(good, brief, v.outro);
     const shotMsgs = [];
     const isOK = (t) => /^\s*OK\b/i.test(t);
-    // в переписку идёт код без библиотеки стиля (она большая и неизменная)
-    const shownOf = (c) => style && c.startsWith(style.lib) ? c.slice(style.lib.length).replace(/^\n+/, "") : c;
+    const LOOK = `Если хочешь пересмотреть другие моменты, добавь к правкам строку «СМОТРЕТЬ: 12.4, 13.0» (до 12 моментов в секундах): в следующем круге я покажу кадры этих моментов и моментов, которые ты назвал дефектными.`;
+    const notesLine = ED ? ` Это ролик после правок заказчика. Проверь по кадрам, что выполнено каждое его замечание («${String(ED.notes || "").trim().replace(/\s+/g, " ")}») и что ничего другого не сломано.` : "";
     for (let rnd = 1; rnd <= SHOT_ROUNDS; rnd++) {
       if (calls >= MAXC) { note(`круг ${rnd}: обращения к модели кончились (${MAXC})`); break; }
       if (rnd > 1 && sec() - budget0 > BUDGET) { note(`круг ${rnd}: время вышло — беру проверенный вариант`); break; }
       label(`✨ Кадры, круг ${rnd}…`);
+      const shotT = shotTimes(extra);
       let sh = { ok: false };
-      try { sh = await sb.call({ cmd: "shots", times: shotT }, 60000); } catch (e) { note(`круг ${rnd}: кадры не снялись: ` + ((e && e.message) || e)); }
+      try { sh = await sb.call({ cmd: "shots", times: shotT }, Math.max(60000, shotT.length * 4000)); } catch (e) { note(`круг ${rnd}: кадры не снялись: ` + ((e && e.message) || e)); }
       if (!sh.ok) { if (sh.error) note(`круг ${rnd}: кадры не снялись: ${sh.error}`); break; }
       // картинки прошлых кругов из переписки убираем (текст оставляем), иначе запрос раздувается
       for (const m of shotMsgs) if (Array.isArray(m.content)) m.content = m.content.filter((b) => b.type !== "image");
       if (rnd === 1) {
         const shown = shownOf(good);
         if (msgs[msgs.length - 1].role !== "assistant") msgs.push({ role: "assistant", content: "```js\n" + shown + "\n```" });
-        else if (good !== code) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
+        else if (good !== code || ED) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
       }
       // что из чек-листа должно быть видно на этих кадрах, и каких чисел нет в коде
       let dueText = "";
@@ -5417,7 +5825,7 @@ async function makeCreativeScene(v, label) {
         dueText = (due.length ? `В озвучке к этим кадрам названо (должно быть видно в этом цвете и количестве): ${due.join("; ")}.` : "") +
           (miss.length ? `${due.length ? " " : ""}В коде не нашлось: ${miss.map((x) => x.say).join(", ")} — покажи на экране, когда это звучит.` : "");
       } catch (_) { dueText = ""; }
-      const after = rnd > 1 ? " Это кадры после твоих правок: проверь, что дефекты исправлены и новых не появилось." : "";
+      const after = (rnd > 1 ? " Это кадры после твоих правок: проверь, что дефекты исправлены и новых не появилось." : "") + notesLine;
       // для стилей: точечные замены строк, без перезаписи всего ролика (перезапись ломала то, что было хорошо)
       const askStyle = style ? `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Проверь как арт-директор по списку:
 1) всё в стиле «${style.konst}», нет элементов другого стиля;
@@ -5428,15 +5836,12 @@ async function makeCreativeScene(v, label) {
 6) значок-трекер стиля (hud, journey) и номер страницы на месте, маячки и выноски не закрывают людей; текст контрастен фону (не тот же цвет, что фон);
 7) предметы и места, о которых говорит озвучка в этот момент, нарисованы (а не заменены словом или пустой карточкой), кадр не пустой и не только из текста; новые предметы нарисованы в цветах и линии стиля.${dueText ? "\n8) " + dueText : ""}
 Если всё хорошо — ответь одним словом OK.
-Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, не больше 6, каждая строго в таком виде:
-<<<
-точный фрагмент текущего кода, целые строки
-===
-новый фрагмент
->>>` : null;
+Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, не больше 12, каждая строго в таком виде:
+${PATCH_FMT}
+${LOOK}` : null;
       const shotMsg = { role: "user", content: [
         ...sh.shots.map((d) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } })),
-        { type: "text", text: askStyle || `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Посмотри как арт-директор: читаемость, налезания, обрезанный текст, пустые или скучные кадры, контраст.${dueText ? " " + dueText : ""} Если всё хорошо — ответь одним словом OK. Если есть что улучшить — пришли исправленный код целиком.` },
+        { type: "text", text: askStyle || `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Посмотри как арт-директор: читаемость, налезания, обрезанный текст, пустые или скучные кадры, контраст.${dueText ? " " + dueText : ""} Если всё хорошо — ответь одним словом OK. Если есть что улучшить — пришли исправленный код целиком.\n${LOOK}` },
       ] };
       msgs.push(shotMsg); shotMsgs.push(shotMsg);
       let txt;
@@ -5445,11 +5850,13 @@ async function makeCreativeScene(v, label) {
       if (isOK(txt)) { note(`круг ${rnd}: ${sh.shots.length} кадров, OK`); break; }
       let better = null, what = "";
       if (style) {
-        const p = applyPatches(good, txt);
-        what = `замены: применено ${p.applied}, не найдено ${p.failed}`;
+        const p = applyPatches(good, txt, 12);
+        what = `замены: применено ${p.applied}, не найдено ${p.failed}${p.skipped ? `, сверх 12 пропущено ${p.skipped}` : ""}`;
         better = p.applied ? p.code : null;
       } else { better = extractCode(txt); what = better ? "прислал код целиком" : "кода в ответе нет"; }
       if (!better) { note(`круг ${rnd}: ${sh.shots.length} кадров, ${what} — правки нет, останавливаюсь`); break; }
+      // какие моменты пересмотреть в следующем круге: строка «СМОТРЕТЬ:» и моменты, названные дефектными
+      extra = vtLookTimes(txt, v.speech);
       label(`✨ Кадры, круг ${rnd}: проверка…`);
       const r = await test(better);
       if (!(r.n != null && r.n <= goodN)) {
@@ -5457,7 +5864,7 @@ async function makeCreativeScene(v, label) {
         await sb.load(good, brief, v.outro);
         break;
       }
-      note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; принято`);
+      note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; принято${extra.length ? `; пересмотреть: ${extra.join(", ")}` : ""}`);
       good = better; goodN = r.n; goodMiss = r.miss || [];
       // ответ арт-директора в переписку; для замен — ещё и текущий код целиком, чтобы следующие замены находились
       msgs.push({ role: "assistant", content: txt });
@@ -5474,6 +5881,10 @@ async function makeCreativeScene(v, label) {
     return {
       sfx,
       styleNote,
+      // для правок готового ролика: код без библиотеки стиля, стиль и задание
+      code: shownOf(good),
+      style: style ? style.id : "",
+      brief,
       log: (x) => note(x),
       meta: (o) => { Object.assign(log, o || {}); saveLog(); },
       duration: v.duration,

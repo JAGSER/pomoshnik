@@ -524,3 +524,11 @@ button.think-toggle { font: inherit; font-size: .8em; }
 .vo-swap { display: inline-grid; } .vo-swap > span { grid-area: 1 / 1; animation: vo-fade 4s ease-in-out infinite; } .vo-swap > span + span { animation-delay: -2s; }
 @keyframes vo-fade { 0%, 40% { opacity: 1; } 50%, 90% { opacity: 0; } 100% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .vo-swap > span + span { opacity: 0; } }
+/* своя озвучка во вложении и правки готового ролика */
+.att-audio { display: flex; flex-direction: column; gap: 2px; }
+.att-hint { color: var(--muted); font-size: .9em; }
+.vid-edit:disabled { opacity: .55; cursor: default; }
+.vid-edit-box { display: grid; gap: 8px; margin-top: 10px; }
+.vid-edit-warn { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); font-size: .92em; line-height: 1.4; }
+.vid-edit-text { font: inherit; padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); resize: vertical; }
+.vid-edit-row { display: flex; gap: 8px; }

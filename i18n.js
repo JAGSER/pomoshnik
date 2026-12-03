@@ -243,6 +243,28 @@ const EN = {
   "знающий": "knowledgeable", "твёрдый": "firm", "непринуждённый": "casual", "лёгкий": "light", "молодой": "youthful",
   "бодрый": "upbeat", "живой": "lively", "яркий": "bright", "эмоциональный": "expressive", "напористый": "forward",
   "с придыханием": "breathy", "с хрипотцой": "gravelly",
+
+  // ролики: правки готового ролика и своя озвучка
+  "✏️ Внести правки": "✏️ Make changes",
+  "Напишите все правки сразу, одним сообщением. Ролик пересобирается целиком за один раз.": "Write all your changes at once, in one message. The video is rebuilt in one go.",
+  "Отправить правки": "Send changes",
+  "Отмена": "Cancel",
+  "Например: фон светлее, заголовок крупнее, на 10-й секунде покажите кошку": "For example: lighter background, bigger title, show a cat at second 10",
+  "Напишите, что поправить": "Write what to change",
+  "Правки этого ролика закончились (3 из 3)": "No more changes for this video (3 of 3)",
+  "✏️ Правки внесены ({0} из {1})": "✏️ Changes made ({0} of {1})",
+  "Правки не получились, остался прежний ролик.": "The changes didn't work out, the previous video is kept.",
+  "звук ролика не сохранился на этом устройстве": "the video's sound wasn't saved on this device",
+  "запись не сохранилась на этом устройстве, приложите её ещё раз": "the recording wasn't saved on this device, please attach it again",
+  "Аудио станет озвучкой ролика": "The audio will become the video's voice-over",
+  "Разбираю запись": "Reading the recording",
+  "Запись не получилось разобрать: ": "Couldn't read the recording: ",
+  "в записи не нашлось речи": "no speech found in the recording",
+  "Расшифровываю запись…": "Transcribing the recording…",
+  "Текст записи:": "Recording text:",
+  "запись не расшифрована": "recording not transcribed",
+  "Аудиофайл слишком большой (больше 60 МБ)": "The audio file is too big (over 60 MB)",
+  "Не удалось открыть аудио ": "Couldn't open the audio ",
 };
 
 // ключи с {0}, {1} превращаем в шаблоны

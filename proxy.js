@@ -796,6 +796,22 @@ async function geminiLiveStream(payload) {
 
 // Разбор видео, звука и картинок через Gemini для администратора (задачи Claude для Юрия).
 // Файл приходит телом запроса, задание и тип — в заголовке X-Meta. Большие файлы идут через File API.
+// ответ Gemini о записи → { lang, phrases: [{t0, t1, text}] } по времени, в пределах записи; null, если это не JSON
+export function parseVoicePhrases(txt, sec) {
+  let d = null;
+  const s = String(txt || "").replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "");
+  try { d = JSON.parse(s); } catch (_) { const m = s.match(/\{[\s\S]*\}/); if (m) { try { d = JSON.parse(m[0]); } catch (_) {} } }
+  if (!d || typeof d !== "object") return null;
+  const list = Array.isArray(d) ? d : Array.isArray(d.phrases) ? d.phrases : null;
+  if (!list) return null;
+  const dur = sec > 0 ? sec : Infinity;
+  const phrases = list.slice(0, 400).map((p) => ({ t0: Number(p && p.t0), t1: Number(p && p.t1), text: String((p && p.text) || "").replace(/\s+/g, " ").trim().slice(0, 600) }))
+    .filter((p) => p.text && Number.isFinite(p.t0) && Number.isFinite(p.t1) && p.t1 > p.t0 && p.t0 < dur)
+    .map((p) => ({ t0: Math.max(0, +p.t0.toFixed(2)), t1: +Math.min(dur, p.t1).toFixed(2), text: p.text }))
+    .sort((a, b) => a.t0 - b.t0);
+  return { lang: String((!Array.isArray(d) && d.lang) || "").slice(0, 12), phrases };
+}
+
 async function geminiAnalyze(bytes, mime, prompt) {
   const gkey = env("GEMINI_KEY");
   if (!gkey) return { error: "Нет ключа Gemini" };
@@ -1560,6 +1576,45 @@ export async function handler(req, info) {
     return json({ error: "Не удалось расшифровать звук: " + last }, 502, h);
   }
 
+  // Своя озвучка ролика: Gemini слушает запись заказчика и возвращает язык и фразы с временем (строго JSON).
+  // Доступно тем, кому доступны творческие ролики; не больше VOICE_PARSE_DAY разборов в день на человека
+  if (url.pathname === "/voice-parse") {
+    const en = user.acct ? user.acct.lang === "en" : false;
+    const gkey = env("GEMINI_KEY");
+    if (!gkey) return json({ error: "Нет ключа Gemini" }, 500, h);
+    const data = String(body.audio || "");
+    // 16 кГц моно WAV: 120 с ≈ 3,8 МБ (≈ 5,1 млн знаков base64)
+    if (!data || data.length > 7_000_000) return json({ error: en ? "The recording is too long (up to 2 minutes)." : "Запись слишком длинная (до 2 минут)." }, 413, h);
+    if (P) {
+      const kv = await kvOpen();
+      const u = await usageOf(user, plan);
+      if (u.needReg) return json({ error: en ? "Creative videos unlock once you save your account: ⚙️ → choose a name and password." : "Творческие ролики откроются после сохранения аккаунта: ⚙️ → придумайте имя и пароль.", code: "creative_reg" }, 402, h);
+      if (u.creativeLeft <= 0) return json({ error: plan === "free" ? "Творческий ролик на бесплатном тарифе: 1 в месяц." : "Творческие ролики на этот месяц закончились.", code: "creative_limit" }, 402, h);
+      const dk = ["vpd", user.id, DAY()];
+      if ((await kvNum(kv, dk)) >= Number(env("VOICE_PARSE_DAY", "20"))) return json({ error: en ? "Too many recordings today, try again tomorrow." : "На сегодня разборов записей слишком много, завтра снова можно.", code: "voice_limit" }, 429, h);
+      await kvInc(kv, dk, 1, 2);
+    }
+    const sec = Math.max(0, Math.min(600, Number(body.sec) || 0));
+    const prompt = `Расшифруй речь в этой аудиозаписи дословно, на языке оригинала (если голосов несколько, это диалог: каждая реплика отдельной фразой). Длительность записи ${sec.toFixed(1)} с. Раздели речь на фразы (законченное предложение или реплика, обычно 1–6 с) и для каждой укажи время начала и конца звучания в секундах от начала записи (с точностью до сотых, по самому звуку; музыку и паузы в фразы не включай).
+Ответь строго JSON без пояснений: {"lang": "код языка ISO 639-1", "phrases": [{"t0": 0.00, "t1": 0.00, "text": "дословный текст фразы"}]}. Если речи нет, верни {"lang": "", "phrases": []}.`;
+    const models = [env("GEMINI_VOICE_MODEL", ""), env("GEMINI_ANALYZE_MODEL", "gemini-3.8-flash"), "gemini-3.7-flash", "gemini-2.5-flash"].filter(Boolean);
+    let last = "";
+    for (const m of [...new Set(models)]) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method: "POST", headers: { "x-goog-api-key": gkey, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ inline_data: { mime_type: String(body.mime || "audio/wav"), data } }, { text: prompt }] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+      });
+      if (r.status === 404) { last = m + ": нет модели"; continue; }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { last = d.error?.message || ("Gemini " + r.status); continue; }
+      const out = parseVoicePhrases((d.candidates?.[0]?.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || "").join(""), sec);
+      if (!out) { last = m + ": ответ не JSON"; continue; }
+      return json({ ...out, model: m }, 200, h);
+    }
+    return json({ error: (en ? "Couldn't read the recording: " : "Не удалось разобрать запись: ") + last }, 502, h);
+  }
+
   // Озвучка ответа голосом Gemini. Ключ — переменная GEMINI_KEY
   if (url.pathname === "/tts") {
     const text = String(body.text || "").slice(0, 5000);
@@ -1648,8 +1703,20 @@ export async function handler(req, info) {
     if (body.purpose === "video") {
       const vid = String(body.videoId || "").slice(0, 40);
       if (!vid) return json({ error: "Нет номера ролика" }, 400, h);
+      const editOf = body.editOf ? String(body.editOf).slice(0, 40) : "";
       const callsKey = ["cvid", user.id, vid], calls = await kvNum(kv, callsKey);
-      if (!calls) {
+      const en = user.acct.lang === "en";
+      if (editOf) {
+        // правки готового ролика: свой счётчик (не больше CREATIVE_EDITS на ролик), творческий ролик не расходуют;
+        // править можно только свой ролик, сделанный за последние 40 дней
+        if (!calls) {
+          if (!(await kv.get(["cvown", user.id, editOf])).value) return json({ error: en ? "This video can't be changed any more." : "Этот ролик больше нельзя править.", code: "creative_edit" }, 403, h);
+          if ((await usageOf(user, plan)).needReg) return json({ error: en ? "Creative videos unlock once you save your account: ⚙️ → choose a name and password." : "Творческие ролики откроются после сохранения аккаунта: ⚙️ → придумайте имя и пароль.", code: "creative_reg" }, 402, h);
+          const edKey = ["cved", user.id, editOf];
+          if ((await kvNum(kv, edKey)) >= Number(env("CREATIVE_EDITS", "3"))) return json({ error: en ? "No more changes for this video." : "Правок для этого ролика больше нет.", code: "creative_edits" }, 402, h);
+          await kvInc(kv, edKey, 1, 40);
+        } else if (calls >= Number(env("CREATIVE_EDIT_CALLS", "8"))) return json({ error: "Слишком много обращений на одну правку", code: "creative_calls" }, 429, h);
+      } else if (!calls) {
         const u = await usageOf(user, plan);
         if (u.needReg) return json({ error: user.acct.lang === "en" ? "Creative videos unlock once you save your account: ⚙️ → choose a name and password." : "Творческие ролики откроются после сохранения аккаунта: ⚙️ → придумайте имя и пароль.", code: "creative_reg" }, 402, h);
         // незарегистрированные гости: с одного адреса не больше 3 пробных творческих роликов в неделю
@@ -1664,7 +1731,9 @@ export async function handler(req, info) {
         if (guestIpKey && u.creativeLeft > 0) await kvInc(kv, guestIpKey, 1, 8);
         if (u.creativeLeft <= 0) return json({ error: plan === "free" ? "Творческий ролик на бесплатном тарифе: 1 в месяц." : "Творческие ролики на этот месяц закончились.", code: "creative_limit" }, 402, h);
         await kvInc(kv, ["cvt", user.id], 1, 0); await kvInc(kv, ["cvm", user.id, MONTH()], 1, 40);
-      } else if (calls >= Number(env("CREATIVE_CALLS", "9"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
+        // ролик этого человека: к нему потом можно прислать правки
+        await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 });
+      } else if (calls >= Number(env("CREATIVE_CALLS", "12"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
       await kvInc(kv, callsKey, 1, 2);
     } else {
       // проверки и счётчики параллельно: на каждом вопросе минус несколько обращений к KV подряд
