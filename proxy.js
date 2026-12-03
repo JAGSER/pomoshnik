@@ -566,6 +566,7 @@ async function jobRun(kv, id, owner, key, payload, selfUrl, orModels) {
         if (res.status === 400 && /cache_control|cache|ttl/i.test(t) && stripCache(payload)) continue;
         if (res.status === 400 && payload.tools && /tool/i.test(t)) { delete payload.tools; continue; }
         if (res.status === 400 && payload.output_config && /effort|output_config/i.test(t)) { delete payload.output_config; continue; }
+        if (res.status === 400 && payload.thinking && /thinking/i.test(t)) { delete payload.thinking; continue; }
         if ([429, 500, 502, 503, 529].includes(res.status) && a < 3) { await new Promise((r) => setTimeout(r, 6000 * (a + 1))); continue; }
         throw new Error(res.status === 529 ? "Claude перегружен, попробуйте через минуту" : res.status === 429 ? "Слишком много запросов, подождите немного" : "Claude сейчас недоступен (" + res.status + ")");
       }
@@ -1768,7 +1769,7 @@ export async function handler(req, info) {
         await kvInc(kv, ["cvt", user.id], 1, 0); await kvInc(kv, ["cvm", user.id, MONTH()], 1, 40);
         // ролик этого человека: к нему потом можно прислать правки
         try { await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 }); } catch (e) { console.log("cvown", String(e)); }
-      } else if (calls >= Number(env("CREATIVE_CALLS", "12"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
+      } else if (calls >= Number(env("CREATIVE_CALLS", "40"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
       if (!isRetry) await kvInc(kv, callsKey, 1, 2);
     } else {
       // проверки и счётчики параллельно: на каждом вопросе минус несколько обращений к KV подряд

@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 154;
+const APP_VER = 155;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -5571,7 +5571,9 @@ async function makeCreativeScene(v, label, opt = {}) {
   // SHOT_ROUNDS: до 4 кругов «кадры → арт-директор → правка → проверка» (правки заказчика: до 2);
   // SHOT_N кадров на круг: 16 при речи до 20 с, дальше ~кадр на 2,6 с, потолок SHOT_MAX (минутный ролик ≈ 31)
   const SP = v.speech;
-  const BUDGET = Math.round(900 + 600 * Math.min(1, Math.max(0, (SP - 20) / 40))), SHOTS_CAP = 300, SHOT_ROUNDS = ED ? 2 : 4, SHOT_MAX = 32;
+  // v155: путь как на стенде: круги идут, пока арт-директор не скажет OK; таймера нет (BUDGET только у правок заказчика),
+  // SHOT_ROUNDS — только защита от бесконечного цикла; SHOTS_CAP — ожидание одного ответа арт-директора (с раздумьями)
+  const BUDGET = ED ? Math.round(900 + 600 * Math.min(1, Math.max(0, (SP - 20) / 40))) : Infinity, SHOTS_CAP = 900, SHOT_ROUNDS = ED ? 2 : 12, SHOT_MAX = 32;
   const SHOT_N = SP <= 20 ? 16 : Math.min(SHOT_MAX, 16 + Math.round((SP - 20) / 2.6));
   // журнал ролика: последний — в creativeLog, последние 30 — в creativeLogs (на этом устройстве)
   const saveLog = () => {
@@ -5587,7 +5589,7 @@ async function makeCreativeScene(v, label, opt = {}) {
   const note = (x) => { log.steps.push(`[${sec()} с] ${x}`); saveLog(); };
   // все платные обращения идут через call: считаем их (прослойка разрешает не больше 12 на ролик и 8 на правку) и токены
   let calls = 0;
-  const MAXC = ED ? 8 : 12;
+  const MAXC = ED ? 8 : 40;
   const call = async (what, m, model, system, onChars, capSec) => {
     calls++;
     const ctl = { cancel: false }, timer = capSec ? setTimeout(() => (ctl.cancel = true), capSec * 1000) : null;
@@ -5780,22 +5782,23 @@ async function makeCreativeScene(v, label, opt = {}) {
       }
     };
     let best = null;
-    for (let round = 0; round < 3; round++) {
+    // v155: ошибки запуска чинятся точечными заменами (как на стенде), не переписыванием всего кода; 6 — защита от бесконечного цикла
+    const FIX_ROUNDS = ED ? 3 : 6;
+    let patched = false;
+    for (let round = 0; round < FIX_ROUNDS; round++) {
       label("✨ Проверка…");
       const r = await test(code);
       note(`проверка ${round + 1}: ${r.problem ? r.problem.slice(0, 140) : "чисто"}${r.miss && r.miss.length ? `; нет в коде: ${r.miss.map((x) => x.say).join(", ")}` : ""}`);
       if (r.n != null && (!best || r.n < best.n)) best = { code, n: r.n, miss: r.miss || [] };
-      if (!r.problem || round === 2) break;
+      if (!r.problem || round === FIX_ROUNDS - 1) break;
       if (best && sec() - budget0 > BUDGET) { note("время вышло — беру лучший вариант"); break; }
       if (calls >= MAXC - SHOT_ROUNDS) { note("правки: последние обращения оставлены для кругов просмотра кадров"); break; }
-      if (ED) {
-        // после правок заказчика код чиним тоже точечно, не переписывая ролик
-        msgs.push({ role: "user", content: r.problem + `\nИсправь точечными заменами в том же виде, код целиком не присылай. Текущий код:\n${FENCE}js\n${shownOf(code)}\n${FENCE}` });
-        const p = await patchWrite("Правка", code, true);
+      {
+        // код чиним точечно, не переписывая ролик (и после правок заказчика, и при создании)
+        msgs.push({ role: "user", content: r.problem + `\nИсправь точечными заменами в том же виде, код целиком не присылай. Текущий код:\n${FENCE}js\n${shownOf(code)}\n${FENCE}\nКаждая замена строго в таком виде:\n${PATCH_FMT}` });
+        const p = await patchWrite("Правка", code, !!ED);
         if (p.applied) code = p.code;
-      } else {
-        msgs.push({ role: "user", content: r.problem + "\nИсправь и пришли код целиком." });
-        code = (await write("Правка", true)) || code;
+        patched = true;
       }
     }
     if (!best) throw new Error(ED ? "правка сломала ролик" : "код ролика не заработал");
@@ -5855,7 +5858,7 @@ async function makeCreativeScene(v, label, opt = {}) {
       if (rnd === 1) {
         const shown = shownOf(good);
         if (msgs[msgs.length - 1].role !== "assistant") msgs.push({ role: "assistant", content: "```js\n" + shown + "\n```" });
-        else if (good !== code || ED) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
+        else if (good !== code || ED || patched) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shown + "\n```" }, { role: "assistant", content: "Хорошо." });
       }
       // что из чек-листа должно быть видно на этих кадрах, и каких чисел нет в коде
       let dueText = "";
@@ -5876,7 +5879,7 @@ async function makeCreativeScene(v, label, opt = {}) {
 6) значок-трекер стиля (hud, journey) и номер страницы на месте, маячки и выноски не закрывают людей; текст контрастен фону (не тот же цвет, что фон);
 7) предметы и места, о которых говорит озвучка в этот момент, нарисованы (а не заменены словом или пустой карточкой), кадр не пустой и не только из текста; новые предметы нарисованы в цветах и линии стиля.${dueText ? "\n8) " + dueText : ""}
 Если всё хорошо — ответь одним словом OK.
-Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, не больше 12, каждая строго в таком виде:
+Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, ${ED ? "не больше 12, " : ""}каждая строго в таком виде:
 ${PATCH_FMT}
 ${LOOK}` : null;
       const shotMsg = { role: "user", content: [
@@ -5889,25 +5892,45 @@ ${LOOK}` : null;
       catch (e) { note(`круг ${rnd}: ${sh.shots.length} кадров; арт-директор не ответил (${(e && e.message) || e}; предел ${SHOTS_CAP} с) — беру проверенный вариант`); break; }
       if (isOK(txt)) { note(`круг ${rnd}: ${sh.shots.length} кадров, OK`); break; }
       let better = null, what = "";
+      let answered = false;
       if (style) {
-        const p = applyPatches(good, txt, 12);
+        let p = applyPatches(good, txt, ED ? 12 : 0);
         what = `замены: применено ${p.applied}, не найдено ${p.failed}${p.skipped ? `, сверх 12 пропущено ${p.skipped}` : ""}`;
+        // v155: часть замен не нашлась — как на стенде, правка не теряется: просим прислать ненайденные заново к текущему коду
+        if (p.failed && !ED && calls < MAXC) {
+          msgs.push({ role: "assistant", content: txt }); answered = true;
+          msgs.push({ role: "user", content: `${p.applied ? `Применено замен: ${p.applied}. ` : ""}Не нашлось в коде замен: ${p.failed}. Фрагмент между <<< и === должен дословно совпадать с целыми строками текущего кода и встречаться в нём один раз. Пришли заново только ненайденные замены в том же виде. Текущий код:\n${FENCE}js\n${shownOf(p.code)}\n${FENCE}` });
+          const p2 = await patchWrite(`Кадры, круг ${rnd}: повтор замен`, p.code);
+          what += `; повтор: применено ${p2.applied}, не найдено ${p2.failed}`;
+          p = { code: p2.code, applied: p.applied + p2.applied, failed: p2.failed };
+        }
         better = p.applied ? p.code : null;
       } else { better = extractCode(txt); what = better ? "прислал код целиком" : "кода в ответе нет"; }
       if (!better) { note(`круг ${rnd}: ${sh.shots.length} кадров, ${what} — правки нет, останавливаюсь`); break; }
       // какие моменты пересмотреть в следующем круге: строка «СМОТРЕТЬ:» и моменты, названные дефектными
       extra = vtLookTimes(txt, v.speech);
       label(`✨ Кадры, круг ${rnd}: проверка…`);
-      const r = await test(better);
-      if (!(r.n != null && r.n <= goodN)) {
+      let r = await test(better);
+      const worse = (x) => !(x.n != null && (x.n <= goodN || !x.problem));
+      if (!answered) msgs.push({ role: "assistant", content: txt });
+      // v155: замены сломали запуск или добавили замечания автопроверки — как на стенде, чиним точечно (до 2 раз), а не откатываем сразу
+      for (let f = 0; style && !ED && worse(r) && f < 2 && calls < MAXC; f++) {
+        note(`круг ${rnd}: ${what}; проверка ${r.problem ? r.problem.slice(0, 140) : "хуже прежнего"} — чиню`);
+        msgs.push({ role: "user", content: (r.problem || "") + `\nИсправь точечными заменами в том же виде, код целиком не присылай. Текущий код:\n${FENCE}js\n${shownOf(better)}\n${FENCE}` });
+        const p = await patchWrite(`Кадры, круг ${rnd}: починка`, better);
+        if (p.applied) { better = p.code; r = await test(better); }
+      }
+      if (worse(r)) {
         note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; проверка ${r.problem ? r.problem.slice(0, 140) : "хуже прежнего"} — откат`);
         await sb.load(good, brief, v.outro);
-        break;
+        if (ED || !style) break;
+        // откат к проверенному коду и следующий круг кадров (на стенде агент тоже продолжает)
+        msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shownOf(good) + "\n```" }, { role: "assistant", content: "Хорошо." });
+        continue;
       }
       note(`круг ${rnd}: ${sh.shots.length} кадров, ${what}; принято${extra.length ? `; пересмотреть: ${extra.join(", ")}` : ""}`);
       good = better; goodN = r.n; goodMiss = r.miss || [];
-      // ответ арт-директора в переписку; для замен — ещё и текущий код целиком, чтобы следующие замены находились
-      msgs.push({ role: "assistant", content: txt });
+      // ответ арт-директора уже в переписке; для замен — ещё и текущий код целиком, чтобы следующие замены находились
       if (style && rnd < SHOT_ROUNDS) msgs.push({ role: "user", content: "Берём этот вариант кода:\n```js\n" + shownOf(good) + "\n```" }, { role: "assistant", content: "Хорошо." });
     }
     note("код готов, дальше сборка видео");
