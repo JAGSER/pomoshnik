@@ -1732,7 +1732,7 @@ export async function handler(req, info) {
         if (u.creativeLeft <= 0) return json({ error: plan === "free" ? "Творческий ролик на бесплатном тарифе: 1 в месяц." : "Творческие ролики на этот месяц закончились.", code: "creative_limit" }, 402, h);
         await kvInc(kv, ["cvt", user.id], 1, 0); await kvInc(kv, ["cvm", user.id, MONTH()], 1, 40);
         // ролик этого человека: к нему потом можно прислать правки
-        await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 });
+        try { await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 }); } catch (e) { console.log("cvown", String(e)); }
       } else if (calls >= Number(env("CREATIVE_CALLS", "12"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
       await kvInc(kv, callsKey, 1, 2);
     } else {

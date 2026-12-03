@@ -532,3 +532,4 @@ button.think-toggle { font: inherit; font-size: .8em; }
 .vid-edit-warn { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); font-size: .92em; line-height: 1.4; }
 .vid-edit-text { font: inherit; padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); resize: vertical; }
 .vid-edit-row { display: flex; gap: 8px; }
+.app-ver { margin: 18px 0 6px; text-align: center; color: var(--muted); font-size: .8em; opacity: .8; }

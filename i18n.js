@@ -265,6 +265,7 @@ const EN = {
   "запись не расшифрована": "recording not transcribed",
   "Аудиофайл слишком большой (больше 60 МБ)": "The audio file is too big (over 60 MB)",
   "Не удалось открыть аудио ": "Couldn't open the audio ",
+  "Версия {0}": "Version {0}",
 };
 
 // ключи с {0}, {1} превращаем в шаблоны

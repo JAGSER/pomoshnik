@@ -1,6 +1,6 @@
 // Кэш оболочки приложения: открывается даже при плохом интернете.
 // Всегда сначала берём свежую версию из сети (минуя кэш браузера), при её отсутствии — из кэша.
-const CACHE = "pomoshnik-v152", CACHE_PREV = "pomoshnik-v150";
+const CACHE = "pomoshnik-v153", CACHE_PREV = "pomoshnik-v152";
 const SHELL = ["./", "index.html", "style.css", "app.js", "i18n.js", "config.json", "icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
@@ -12,8 +12,11 @@ self.addEventListener("fetch", (e) => {
   // музыку отдаёт сам браузер (iPhone просит её кусками, через кэш это ломается)
   if (/\/music\/.+\.mp3/.test(req.url)) return;
   const key = req.url.split("?")[0];
+  // страница: запрос с уникальным хвостом, мимо кэша сервера (иначе старый index.html мог прийти к новому app.js)
+  const page = req.mode === "navigate" || /\/(index\.html)?$/.test(key);
   e.respondWith(
-    fetch(req, { cache: "no-cache" }).then((res) => {
+    (page ? fetch(key + "?_=" + Date.now(), { cache: "no-store" }) : fetch(req, { cache: "no-cache" })).then((res) => {
+      if (page && !res.ok) throw new Error("страница " + res.status);
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(key, copy));
       return res;

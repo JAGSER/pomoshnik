@@ -114,6 +114,20 @@ function track(name, data) {
   try { if (window.umami && umami.track) umami.track(name, Object.assign({ who: SESSION ? SESSION.user : "гость" }, data || {})); } catch (_) {}
 }
 
+/* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
+const APP_VER = 153;
+// разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
+// один раз за сеанс перезагружаем страницу, мимо кэша
+(() => {
+  try {
+    const m = document.querySelector('meta[name="app-ver"]'), v = m ? +m.content : 0;
+    if (v === APP_VER) { sessionStorage.removeItem("verReload"); if (/[?&]r=\d+/.test(location.search)) history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]r=\d+/, "").replace(/^&/, "?") + location.hash); return; }
+    if (sessionStorage.getItem("verReload")) return;
+    sessionStorage.setItem("verReload", "1");
+    location.replace(location.pathname + "?r=" + Date.now() + location.hash);
+  } catch (_) {}
+})();
+
 /* ===== Хранилище (IndexedDB) ===== */
 const DB = {
   db: null,
@@ -794,7 +808,7 @@ function actions(text, msg) {
   timer.hidden = true;
   a.append(speak, copy, timer, vid);
   // у готового творческого ролика с сохранённым кодом — «Внести правки» (после перезагрузки тоже)
-  if (msg && msg.vid && msg.vid.code) setTimeout(() => restoreEditBtn(vid, msg), 0);
+  if (msg && msg.vid && msg.vid.code) setTimeout(() => { try { restoreEditBtn(vid, msg); } catch (_) {} }, 0);
   return a;
 }
 // Две скорости: «1×» на деле читает в 1,2 раза быстрее (так приятнее на слух), «1,5×» — как написано
@@ -2405,6 +2419,12 @@ function stopPreview() {
 function openSettings() {
   stopSpeaking();
   show("screen-settings");
+  // строка версии внизу настроек (создаётся здесь, чтобы была и при разметке прежней версии)
+  try {
+    let ver = document.querySelector("#app-ver");
+    if (!ver) { ver = el("p", "app-ver"); ver.id = "app-ver"; const main = document.querySelector("#screen-settings main") || document.querySelector("#screen-settings"); main.append(ver); }
+    ver.textContent = T(`Версия ${APP_VER}`);
+  } catch (_) {}
   renderAcct(); loadPlan().then(renderAcct);
   const list = $("#voice-list");
   list.innerHTML = "";
@@ -2976,12 +2996,16 @@ async function videoButton(btn, text, msg, opt = {}) {
     btn._ready = new File([blob], name, { type: blob.type });
     btn._ctx = { title, text, msg, emoji, btn };
     // для правок: код, задание, стиль — в разговоре; голос и музыка — в хранилище на устройстве
+    // любая ошибка здесь только прячет «Внести правки»: готовый ролик от неё не зависит
+    if (msg) delete msg.vidId;
     if (msg && scene.code) {
-      msg.vid = { id: CUR_VID, code: scene.code, style: scene.style || "", brief: { title, emoji, subs, words, speech }, timing, outro, own: !!own, dur: pcm.length / VRATE, edits: 0 };
-      delete msg.vidId;
-      try { await VDB.put("pcm:" + CUR_VID, pcmToBlob(base)); } catch (e) { console.warn("Звук ролика не сохранился:", e); }
-      save();
-      showEditBtn(btn, msg);
+      try {
+        // сначала звук: без него править нечего, и код в сообщение не пишем
+        await VDB.put("pcm:" + CUR_VID, pcmToBlob(base));
+        msg.vid = { id: CUR_VID, code: scene.code, style: scene.style || "", brief: { title, emoji, subs, words, speech }, timing, outro, own: !!own, dur: pcm.length / VRATE, edits: 0 };
+        await save();
+        showEditBtn(btn, msg);
+      } catch (e) { console.warn("Правки для этого ролика недоступны:", e); try { delete msg.vid; } catch (_) {} }
     }
     if (IS_APPLE || me().admin || me().creative) {
       let peak = 0; for (let i = 0; i < pcm.length; i += 64) { const x = Math.abs(pcm[i]); if (x > peak) peak = x; }
@@ -3028,6 +3052,9 @@ function mixSceneSound(pcm, scene, subs, speech, outro, nPhotos, own) {
 const VID_EDITS = 3;
 // кнопка «Внести правки» под роликом (если у ролика сохранены код и звук)
 function showEditBtn(btn, msg) {
+  try { showEditBtn0(btn, msg); } catch (e) { console.warn("Кнопка правок:", e); }
+}
+function showEditBtn0(btn, msg) {
   const row = btn && btn.closest(".msg-actions"), bub = row && row.parentElement;
   if (!bub || !msg || !msg.vid || !msg.vid.code) return;
   let b = bub.querySelector(".vid-edit");
@@ -3330,9 +3357,12 @@ function openShare(file, ctx = {}) {
     toast(mobile ? LL("Ролик сохраняется в «Загрузки», он появится и в галерее", "Saving to Downloads, it will also appear in your gallery") : LL("Ролик скачивается", "Downloading the video"));
   };
   // правки готового ролика: та же кнопка, что под роликом в разговоре
-  const ed = $("#share-edit");
-  ed.hidden = !(ctx.btn && msg && msg.vid && msg.vid.code && (msg.vid.edits || 0) < VID_EDITS);
-  ed.onclick = () => { navBack(); openEditBox(ctx.btn, msg); };
+  // (в разметке прежней версии кнопки нет: тогда лист открывается как раньше)
+  const ed = document.querySelector("#share-edit");
+  if (ed) {
+    ed.hidden = !(ctx.btn && msg && msg.vid && msg.vid.code && (msg.vid.edits || 0) < VID_EDITS);
+    ed.onclick = () => { navBack(); openEditBox(ctx.btn, msg); };
+  }
   renderAud(S, msg);
   renderPageMaker(S, msg, ctx);
   openVSheet("share-sheet");
