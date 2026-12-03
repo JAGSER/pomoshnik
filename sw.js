@@ -1,6 +1,6 @@
 // Кэш оболочки приложения: открывается даже при плохом интернете.
 // Всегда сначала берём свежую версию из сети (минуя кэш браузера), при её отсутствии — из кэша.
-const CACHE = "pomoshnik-v153", CACHE_PREV = "pomoshnik-v152";
+const CACHE = "pomoshnik-v154", CACHE_PREV = "pomoshnik-v153";
 const SHELL = ["./", "index.html", "style.css", "app.js", "i18n.js", "config.json", "icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {

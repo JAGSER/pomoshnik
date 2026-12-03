@@ -245,7 +245,7 @@ function orToAnthropicStream(res, model) {
   });
 }
 
-async function callOpenRouter(payload, models) {
+async function callOpenRouter(payload, models, signal) {
   const body = {
     model: models[0], models,
     messages: orMessages(payload),
@@ -257,7 +257,7 @@ async function callOpenRouter(payload, models) {
   body.reasoning = { exclude: true, ...(Number(payload.max_tokens) < 1000 ? { effort: "low" } : {}) };
   if (Number(payload.max_tokens) < 1000) body.max_tokens = 1500;
   const res = await fetch(OR_API, {
-    method: "POST",
+    method: "POST", signal,
     headers: { "Authorization": "Bearer " + orKey(), "content-type": "application/json", "HTTP-Referer": "https://pomoshnik.ai", "X-Title": "Pomoshnik" },
     body: JSON.stringify(body),
   });
@@ -276,21 +276,22 @@ const isCreditErr = (st, t) => st === 401 || st === 402 || ([400, 403, 429].incl
 const isBusyErr = (st) => [429, 500, 502, 503, 504, 529].includes(st);
 
 // orModels: сразу через OpenRouter (бесплатный тариф). Иначе Claude, а при нехватке кредитов или перегрузке — OpenRouter
-async function callAnthropic(key, payload, orModels) {
-  if (orModels && orKey()) return callOpenRouter(payload, orModels);
-  let res = await anthropicFetch(key, payload);
+// signal (необязательно): прервать запрос, если канал завис (фоновое задание ролика)
+async function callAnthropic(key, payload, orModels, signal) {
+  if (orModels && orKey()) return callOpenRouter(payload, orModels, signal);
+  let res = await anthropicFetch(key, payload, signal);
   if (res.ok || !orKey()) return res;
   for (let a = 0; a < 2 && isBusyErr(res.status); a++) {
     const t = await res.text();
-    if (isCreditErr(res.status, t)) return callOpenRouter(payload, /haiku/.test(payload.model || "") ? OR_CHEAP() : OR_SMART());
+    if (isCreditErr(res.status, t)) return callOpenRouter(payload, /haiku/.test(payload.model || "") ? OR_CHEAP() : OR_SMART(), signal);
     await new Promise((r) => setTimeout(r, 3000 * (a + 1)));
-    res = await anthropicFetch(key, payload);
+    res = await anthropicFetch(key, payload, signal);
     if (res.ok) return res;
   }
   const t = await res.text();
   if (isCreditErr(res.status, t) || isBusyErr(res.status)) {
     console.log("fallback openrouter", res.status);
-    return callOpenRouter(payload, /haiku/.test(payload.model || "") ? OR_CHEAP() : OR_SMART());
+    return callOpenRouter(payload, /haiku/.test(payload.model || "") ? OR_CHEAP() : OR_SMART(), signal);
   }
   return new Response(t, { status: res.status, headers: { "content-type": res.headers.get("content-type") || "application/json" } });
 }
@@ -302,7 +303,7 @@ async function callAnthropic(key, payload, orModels) {
 const XPIKI_API = "https://api.xpiki.com/v1/messages";
 // замены, если xpiki отключил модель: цепочка до доступной
 const XPIKI_ALT = { "claude-sonnet-5-5": "claude-sonnet-5", "claude-sonnet-5": "claude-opus-5-5", "claude-haiku-5-5": "claude-haiku-4-5" };
-async function anthropicFetch(key, payload) {
+async function anthropicFetch(key, payload, signal) {
   const xk = env("XPIKI_KEY").trim();
   const origPayload = payload;
   if (xk && env("XPIKI_OFF") !== "1") {
@@ -312,8 +313,9 @@ async function anthropicFetch(key, payload) {
     for (let a = 0; a < waits.length; a++) {
       if (waits[a]) await new Promise((r) => setTimeout(r, waits[a]));
       try {
+        if (signal && signal.aborted) throw signal.reason || new DOMException("aborted", "AbortError");
         const xr = await fetch(XPIKI_API, {
-          method: "POST",
+          method: "POST", signal,
           headers: {
             "authorization": "Bearer " + xk,
             "x-api-key": xk,
@@ -333,6 +335,7 @@ async function anthropicFetch(key, payload) {
         }
         if (![408, 429, 500, 502, 503, 504, 529].includes(xr.status)) break;
       } catch (e) {
+        if (signal && signal.aborted) throw e;
         console.log("xpiki network error", "попытка " + (a + 1), String(e).slice(0, 200));
       }
     }
@@ -348,7 +351,7 @@ async function anthropicFetch(key, payload) {
     payload = origPayload;
   }
   return fetch(API, {
-    method: "POST",
+    method: "POST", signal,
     headers: {
       "x-api-key": key,
       "anthropic-version": "2023-06-01",
@@ -532,48 +535,71 @@ function stripCache(payload) {
   return found;
 }
 
+// JOB_BEAT: отметка жизни задания пишется по таймеру, даже пока от модели нет кусков (телефон считает задание умершим через 180 с без отметки);
+// JOB_STALL: от модели нет ни байта дольше этого (до первого байта или посреди потока) — запрос прерывается:
+// без текста повторяется в том же цикле попыток, с текстом задание завершается ошибкой «Claude прервал ответ»
 async function jobRun(kv, id, owner, key, payload, selfUrl, orModels) {
-  let text = "", stop = null, err = null, saved = 0, last = 0;
-  const flush = async (done) => {
+  const BEAT = Number(env("JOB_BEAT_MS", "15000")), STALL = Number(env("JOB_STALL_MS", "240000"));
+  let text = "", stop = null, err = null, saved = 0, last = 0, finished = false, wq = Promise.resolve();
+  // записи о задании идут строго по очереди: отметка жизни не может лечь после итоговой записи done
+  const put = (done) => (wq = wq.then(async () => {
+    if (finished && !done) return;
     const at = kv.atomic();
     for (let i = Math.floor(saved / JOB_PART); i <= Math.floor(text.length / JOB_PART); i++) at.set(["cjob", id, "p", i], text.slice(i * JOB_PART, (i + 1) * JOB_PART), JOB_TTL);
     at.set(["cjob", id, "m"], { user: owner, len: text.length, stop, err, done: !!done, t: Date.now() }, JOB_TTL);
     await at.commit(); saved = text.length; last = Date.now();
-  };
+  }).catch((e) => console.log("job flush", String(e))));
+  const flush = (done) => { if (done) finished = true; return put(done); };
   // пока пишется ответ, сервер сам себя будит, чтобы его не усыпили без запросов от телефона
   const ping = setInterval(() => { fetch(selfUrl + "/").catch(() => {}); }, 20000);
+  const beat = setInterval(() => { if (!finished && Date.now() - last >= BEAT - 50) put(false); }, BEAT);
+  let ctl = null, lastByte = Date.now();
+  const watch = setInterval(() => { if (ctl && Date.now() - lastByte > STALL) { console.log("job: модель молчит", Math.round((Date.now() - lastByte) / 1000), "с — прерываю"); ctl.abort(new Error("stall")); } }, Math.min(5000, Math.max(200, STALL / 4)));
   try {
-    let res = null;
     for (let a = 0; a < 4; a++) {
-      res = await callAnthropic(key, payload, orModels);
-      if (res.ok) break;
-      const t = await res.text();
-      if (res.status === 400 && /cache_control|cache|ttl/i.test(t) && stripCache(payload)) continue;
-      if (res.status === 400 && payload.tools && /tool/i.test(t)) { delete payload.tools; continue; }
-      if (res.status === 400 && payload.output_config && /effort|output_config/i.test(t)) { delete payload.output_config; continue; }
-      if ([429, 500, 502, 503, 529].includes(res.status) && a < 3) { await new Promise((r) => setTimeout(r, 6000 * (a + 1))); continue; }
-      throw new Error(res.status === 529 ? "Claude перегружен, попробуйте через минуту" : res.status === 429 ? "Слишком много запросов, подождите немного" : "Claude сейчас недоступен (" + res.status + ")");
-    }
-    const rd = res.body.getReader(), dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await rd.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!line.startsWith("data:")) continue;
-        let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; }
-        if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") text += ev.delta.text;
-        else if (ev.type === "message_delta" && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
-        else if (ev.type === "error") err = "Claude прервал ответ";
+      ctl = new AbortController(); lastByte = Date.now();
+      let res;
+      try { res = await callAnthropic(key, payload, orModels, ctl.signal); }
+      catch (e) { if (ctl.signal.aborted && a < 3) { console.log("job: нет ответа модели, повтор", a + 1); continue; } throw ctl.signal.aborted ? new Error("Claude не ответил") : e; }
+      if (!res.ok) {
+        const t = await res.text();
+        if (res.status === 400 && /cache_control|cache|ttl/i.test(t) && stripCache(payload)) continue;
+        if (res.status === 400 && payload.tools && /tool/i.test(t)) { delete payload.tools; continue; }
+        if (res.status === 400 && payload.output_config && /effort|output_config/i.test(t)) { delete payload.output_config; continue; }
+        if ([429, 500, 502, 503, 529].includes(res.status) && a < 3) { await new Promise((r) => setTimeout(r, 6000 * (a + 1))); continue; }
+        throw new Error(res.status === 529 ? "Claude перегружен, попробуйте через минуту" : res.status === 429 ? "Слишком много запросов, подождите немного" : "Claude сейчас недоступен (" + res.status + ")");
       }
-      if (Date.now() - last > 1500) await flush(false);
+      const rd = res.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      try {
+        for (;;) {
+          const { value, done } = await rd.read();
+          if (done) break;
+          lastByte = Date.now();
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+            if (!line.startsWith("data:")) continue;
+            let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; }
+            if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") text += ev.delta.text;
+            else if (ev.type === "message_delta" && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
+            else if (ev.type === "error") err = "Claude прервал ответ";
+          }
+          if (Date.now() - last > 1500) await flush(false);
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) throw e;
+        try { rd.cancel().catch(() => {}); } catch (_) {}
+        if (!text && a < 3) { console.log("job: поток завис до текста, повтор", a + 1); stop = null; err = null; continue; }
+        err = "Claude прервал ответ";
+      }
+      if (!stop && !err) err = "Ответ Claude оборвался";
+      break;
     }
-    if (!stop && !err) err = "Ответ Claude оборвался";
+    if (!stop && !err) err = "Claude не ответил";
   } catch (e) { err = String(e.message || e).slice(0, 200); }
-  finally { clearInterval(ping); }
+  finally { ctl = null; clearInterval(ping); clearInterval(beat); clearInterval(watch); }
   await flush(true);
 }
 async function sampleGet(voice) {
@@ -1706,7 +1732,16 @@ export async function handler(req, info) {
       const editOf = body.editOf ? String(body.editOf).slice(0, 40) : "";
       const callsKey = ["cvid", user.id, vid], calls = await kvNum(kv, callsKey);
       const en = user.acct.lang === "en";
-      if (editOf) {
+      // повтор после смерти фонового задания (перезапуск сервера): то же обращение заново, второй раз не считается;
+      // задание должно быть своим, недописанным, без отметки жизни дольше 150 с и ещё не повторённым
+      let isRetry = false;
+      const rj = String(body.retryJob || "");
+      if (/^[a-z0-9]{16}$/.test(rj) && calls > 0) {
+        const jm = (await kv.get(["cjob", rj, "m"])).value;
+        if (jm && jm.user === user.id && !jm.done && !jm.retried && Date.now() - jm.t > 150000) { isRetry = true; await kv.set(["cjob", rj, "m"], { ...jm, retried: true }, JOB_TTL); }
+      }
+      if (isRetry) { /* обращение уже посчитано за умершее задание */ }
+      else if (editOf) {
         // правки готового ролика: свой счётчик (не больше CREATIVE_EDITS на ролик), творческий ролик не расходуют;
         // править можно только свой ролик, сделанный за последние 40 дней
         if (!calls) {
@@ -1734,7 +1769,7 @@ export async function handler(req, info) {
         // ролик этого человека: к нему потом можно прислать правки
         try { await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 }); } catch (e) { console.log("cvown", String(e)); }
       } else if (calls >= Number(env("CREATIVE_CALLS", "12"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
-      await kvInc(kv, callsKey, 1, 2);
+      if (!isRetry) await kvInc(kv, callsKey, 1, 2);
     } else {
       // проверки и счётчики параллельно: на каждом вопросе минус несколько обращений к KV подряд
       const [u, all] = await Promise.all([usageOf(user, plan), kvNum(kv, ["q", "_guests", DAY()])]);

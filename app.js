@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 153;
+const APP_VER = 154;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -5446,37 +5446,47 @@ function servedModel(m) {
   return list && !list.includes(m) ? list[0] : m;
 }
 // ctl.cancel = true прерывает ожидание ответа (задание на сервере доработает само). usage — токены, если прослойка их отдала
+// ожидание фонового задания: опрос каждые poll мс; задание без отметки жизни дольше dead мс считается умершим (перезапуск сервера)
+const DIRECTOR_WAIT = { poll: 2000, dead: 180000 };
 async function directorCall(messages, onChars, model, system, ctl) {
-  const r = await fetch(CFG.proxy + "/chat", {
+  // умершее или потерянное задание один раз запускаем заново тем же запросом (retryJob: сервер не считает его лишним обращением);
+  // недописанный текст умершего задания отбрасывается
+  let retryJob = null, r;
+  for (let attempt = 0; ; attempt++) {
+  r = await fetch(CFG.proxy + "/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user: SESSION.user, password: SESSION.password, model: model || creativeModel(), web: false, purpose: "video", videoId: CUR_VID, ...(CUR_EDIT_OF ? { editOf: CUR_EDIT_OF } : {}), system: system || (STYLE_RUN && STYLE_RUN.sys) || DIRECTOR_PROMPT, messages, bg: true }),
+    body: JSON.stringify({ user: SESSION.user, password: SESSION.password, model: model || creativeModel(), web: false, purpose: "video", videoId: CUR_VID, ...(CUR_EDIT_OF ? { editOf: CUR_EDIT_OF } : {}), ...(retryJob ? { retryJob } : {}), system: system || (STYLE_RUN && STYLE_RUN.sys) || DIRECTOR_PROMPT, messages, bg: true }),
   });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "Claude не ответил"); }
   // сервер пишет код сам и отдаёт номер задания: забираем текст по кускам.
   // Если телефон ушёл в фон или пропала связь, просто продолжаем, когда он вернётся.
-  if ((r.headers.get("Content-Type") || "").includes("application/json")) {
-    const { job } = await r.json();
-    let out = "", errs = 0;
-    const T0 = Date.now();
-    for (;;) {
-      await new Promise((res) => setTimeout(res, 2000));
-      if (ctl && ctl.cancel) throw new Error("ожидание ответа прервано");
-      let d;
-      try {
-        const q = await fetch(CFG.proxy + "/job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, job, from: out.length }) });
-        d = await q.json();
-        if (!q.ok) throw Object.assign(new Error(d.error || "Задание потерялось"), { fatal: q.status === 404 });
-        errs = 0;
-      } catch (e) {
-        if (e.fatal) throw e;
-        if (++errs > 600) throw new Error("Нет связи с сервером");
-        continue;
-      }
-      if (d.text) { out += d.text; if (onChars) onChars(out.length); }
-      if (d.done) { if (d.err && !out) throw new Error(d.err); const u = d.usage; return { text: out, stop: d.stop, err: d.err, usage: u && (u.input_tokens != null || u.output_tokens != null) ? { in: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), out: u.output_tokens || 0 } : null }; }
-      if (d.age > 180000) throw new Error("Сервер перестал писать ролик");
-      if (Date.now() - T0 > 40 * 60000) throw new Error("Ролик пишется слишком долго");
+  if (!(r.headers.get("Content-Type") || "").includes("application/json")) break;
+  const { job } = await r.json();
+  let out = "", errs = 0, dead = null;
+  const T0 = Date.now();
+  for (;;) {
+    await new Promise((res) => setTimeout(res, DIRECTOR_WAIT.poll));
+    if (ctl && ctl.cancel) throw new Error("ожидание ответа прервано");
+    let d;
+    try {
+      const q = await fetch(CFG.proxy + "/job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, job, from: out.length }) });
+      d = await q.json();
+      if (!q.ok) throw Object.assign(new Error(d.error || "Задание потерялось"), { fatal: q.status === 404 });
+      errs = 0;
+    } catch (e) {
+      if (e.fatal) { dead = e.message; break; }
+      if (++errs > 600) throw new Error("Нет связи с сервером");
+      continue;
     }
+    if (d.text) { out += d.text; if (onChars) onChars(out.length); }
+    if (d.done) { if (d.err && !out) throw new Error(d.err); const u = d.usage; return { text: out, stop: d.stop, err: d.err, usage: u && (u.input_tokens != null || u.output_tokens != null) ? { in: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), out: u.output_tokens || 0 } : null }; }
+    if (d.age > DIRECTOR_WAIT.dead) { dead = "Сервер перестал писать ролик"; break; }
+    if (Date.now() - T0 > 40 * 60000) throw new Error("Ролик пишется слишком долго");
+  }
+  if (attempt >= 1) throw new Error(dead);
+  console.warn("Задание ролика умерло (" + dead + "), повторяю запрос");
+  retryJob = job;
+  if (onChars) onChars(0);
   }
   const reader = r.body.getReader(), dec = new TextDecoder();
   let buf = "", out = "", stop = null, uin = null, uout = null;
