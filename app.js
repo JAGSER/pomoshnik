@@ -5100,7 +5100,16 @@ function WORKER_MAIN() {
   // кадры для арт-директора: 810×1440 (≈1,17 Мп) — модель видит их без уменьшения, мелкие фигуры и подписи читаются
   const small = new OffscreenCanvas(810, 1440), sg = small.getContext("2d");
   const info = new Map(), seen = new Set();
-  let boxes = [], userDraw = null, userSound = null, brief = null, outro = false, speech = 1, level = 0, lastErr = null, curT = 0;
+  let boxes = [], userDraw = null, userSound = null, brief = null, outro = false, speech = 1, level = 0, lastErr = null, curT = 0, codeLines = [];
+  // v155: где упал код ролика — строка из стека (как видит агент на стенде, когда разбирает ошибку), с моментом t
+  const errAt = (e, t) => {
+    let s = (e && e.message) || String(e);
+    try {
+      const ls = [...String((e && e.stack) || "").matchAll(/<anonymous>:(\d+):\d+/g)].map((m) => codeLines[+m[1] - 3]).filter((x, i, a) => x != null && x.trim() && a.indexOf(x) === i).slice(0, 5);
+      if (ls.length) s += " (стек, строки кода: " + ls.map((x) => "`" + x.trim().slice(0, 200) + "`").join(" ← ") + ")";
+    } catch (_) {}
+    return t != null ? s + ` (t = ${(+t).toFixed(2)} с)` : s;
+  };
   const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
   const ease = {
     out: (x) => 1 - Math.pow(1 - clamp(x), 3),
@@ -5247,7 +5256,7 @@ function WORKER_MAIN() {
     g.fillStyle = "#F6F1E9"; g.fillRect(0, 0, W, H);
     if (outro && t >= speech) { outroDraw(g, t - speech, brief.app, brief.o1, brief.o2); return; }
     g.save();
-    try { userDraw(Math.min(t, speech - 0.001), K); } catch (e) { lastErr = lastErr || (e && e.message) || String(e); }
+    try { userDraw(Math.min(t, speech - 0.001), K); } catch (e) { lastErr = lastErr || errAt(e, t); }
     g.restore();
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.setLineDash([]); g.shadowColor = "transparent";
     footer(t);
@@ -5284,6 +5293,7 @@ function WORKER_MAIN() {
         // время слов озвучки: k.when('слово', n) → секунда n-го вхождения слова (или d / null)
         K.words = Array.isArray(brief.words) ? brief.words : [];
         K.when = (q, n, d) => vtWhen(K.words, q, n, d);
+        codeLines = String(m.code).split("\n");
         const fns = new Function(m.code + "\n;return { draw: typeof draw === 'function' ? draw : null, sound: typeof sound === 'function' ? sound : null };")();
         userDraw = fns.draw; userSound = fns.sound;
         if (!userDraw) throw new Error("в коде нет функции draw(t, k)");
@@ -5322,7 +5332,7 @@ function WORKER_MAIN() {
         postMessage({ id: m.id, ok: true, bmp }, [bmp]);
       }
     } catch (err) {
-      postMessage({ id: m.id, ok: false, error: (err && err.message) || String(err) });
+      postMessage({ id: m.id, ok: false, error: errAt(err) });
     }
   };
 }
@@ -5870,18 +5880,24 @@ async function makeCreativeScene(v, label, opt = {}) {
       } catch (_) { dueText = ""; }
       const after = (rnd > 1 ? " Это кадры после твоих правок: проверь, что дефекты исправлены и новых не появилось." : "") + notesLine;
       // для стилей: точечные замены строк, без перезаписи всего ролика (перезапись ломала то, что было хорошо)
-      const askStyle = style ? `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Проверь как арт-директор по списку:
-1) всё в стиле «${style.konst}», нет элементов другого стиля;
+      // v155: задание проверяющему как у агента стенда (isotool/TASK.md, п. 4–5 и «Ограничения»); список 1–8 — дополнение после него.
+      // Правки заказчика (ED) — прежний текст
+      const benchAsk = `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Как арт-директор посмотри кадры. Сверь каждый кадр с заданием режиссёра (system), правилами стиля и текстом озвучки (фразы с таймингом в задаче выше). Единственные требования к ролику: те, что написаны в задании режиссёра, задаче и правилах стиля. От себя требований не добавляй и не убирай.
+В том числе проверь по списку:
+`;
+      const askStyle = style ? (ED ? `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Проверь как арт-директор по списку:
+` : benchAsk) + `1) всё в стиле «${style.konst}», нет элементов другого стиля;
 2) люди: руки идут от плеч и касаются предмета, ничего не оторвано, человек целиком в кадре;
 3) текст не обрезан, не выходит за край, не налезает на сцену и на трекер, нет одиночных слов в строке;
 4) объекты и персонажи не обрезаны краем кадра (сдвигай сцену, масштаб не уменьшай), персонажи стоят на земле;
 5) подписи читаются и не лежат на объектах (иначе тёмная плашка или пустое место);
 6) значок-трекер стиля (hud, journey) и номер страницы на месте, маячки и выноски не закрывают людей; текст контрастен фону (не тот же цвет, что фон);
 7) предметы и места, о которых говорит озвучка в этот момент, нарисованы (а не заменены словом или пустой карточкой), кадр не пустой и не только из текста; новые предметы нарисованы в цветах и линии стиля.${dueText ? "\n8) " + dueText : ""}
-Если всё хорошо — ответь одним словом OK.
-Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, ${ED ? "не больше 12, " : ""}каждая строго в таком виде:
+${ED ? `Если всё хорошо — ответь одним словом OK.
+Если есть дефекты — НЕ переписывай код целиком. Пришли только точечные замены, не больше 12, каждая строго в таком виде:` : `Если ошибок в кадрах не осталось — ответь одним словом OK.
+Если ошибки есть — исправь найденное точечно: пришли замены любого объёма (вплоть до переделки сцены, если кадр не соответствует заданию), каждая строго в таком виде:`}
 ${PATCH_FMT}
-${LOOK}` : null;
+${ED ? "" : "После правок я снова покажу кадры; круги повторяются, пока в кадрах остаются ошибки.\n"}${LOOK}` : null;
       const shotMsg = { role: "user", content: [
         ...sh.shots.map((d) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } })),
         { type: "text", text: askStyle || `Кадры ролика в моменты ${shotT.join(", ")} с.${after} Посмотри как арт-директор: читаемость, налезания, обрезанный текст, пустые или скучные кадры, контраст.${dueText ? " " + dueText : ""} Если всё хорошо — ответь одним словом OK. Если есть что улучшить — пришли исправленный код целиком.\n${LOOK}` },
