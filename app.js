@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 157;
+const APP_VER = 158;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -2842,6 +2842,37 @@ function planChunks(full, prev) {
 }
 
 let VIDEO_BUSY = false;
+// v158: запрос с пределом ожидания — зависший запрос (телефон уснул, сменилась сеть) завершается ошибкой, а не ждёт вечно
+async function fetchT(url, opt, ms) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try { return await fetch(url, { ...(opt || {}), signal: c.signal }); }
+  catch (e) { if (c.signal.aborted) throw new Error(LL("сервер не ответил вовремя", "the server didn't answer in time")); throw e; }
+  finally { clearTimeout(t); }
+}
+// v158: сторож сборки ролика. Продвижение — смена подписи на кнопке и каждый ответ сервера при ожидании модели.
+// Время, пока приложение свёрнуто, не считается. Если после возвращения в приложение сборка не продвинулась 2 минуты
+// (телефон усыпил её), или 45 минут подряд нет продвижения — сборка завершается понятной ошибкой, кнопку можно нажать снова
+let VIDEO_RUN = null;
+const VIDEO_STALL = { idle: 45 * 60000, resume: 120000, hidden: 60000, tick: 15000, enc: 120000 };
+function vidProgress() { if (VIDEO_RUN && !VIDEO_RUN.dead) VIDEO_RUN.prog = Date.now(); }
+function vidGuard(work) {
+  const run = { dead: false, prog: Date.now(), base: Date.now(), hiddenAt: document.hidden ? Date.now() : 0, resumeAt: 0 };
+  VIDEO_RUN = run;
+  const p = work(run);
+  p.catch(() => {}); // поздняя ошибка прерванной сборки уже не нужна
+  return new Promise((res, rej) => {
+    const end = () => { clearInterval(iv); if (VIDEO_RUN === run) VIDEO_RUN = null; };
+    const fail = (m) => { if (run.dead) return; run.dead = true; end(); rej(new Error(m)); };
+    run.check = () => {
+      if (run.dead || document.hidden) return;
+      const now = Date.now();
+      if (run.resumeAt && run.prog < run.resumeAt && now - run.resumeAt > VIDEO_STALL.resume) return fail(LL("телефон усыпил приложение, пока ролик собирался, и сборка остановилась. Нажмите «Видео» ещё раз", "the phone put the app to sleep while the video was being made, so it stopped. Tap Video again"));
+      if (now - Math.max(run.prog, run.base) > VIDEO_STALL.idle) return fail(LL("сборка ролика не продвигалась 45 минут и остановлена. Нажмите «Видео» ещё раз", "the video made no progress for 45 minutes and was stopped. Tap Video again"));
+    };
+    const iv = setInterval(run.check, VIDEO_STALL.tick);
+    p.then((v) => { if (!run.dead) { end(); res(v); } }, (e) => { if (!run.dead) { end(); rej(e); } });
+  });
+}
 // Кнопки под ответом должны стоять в одну строку: если не влезают — делаем мельче
 function fitRow(row) {
   if (!row) return;
@@ -2863,6 +2894,16 @@ async function wakeOn() { try { if (navigator.wakeLock) WAKE = await navigator.w
 function wakeOff() { try { WAKE && WAKE.release(); } catch (_) {} WAKE = null; }
 // после возвращения на вкладку блокировка экрана снимается браузером — берём снова, если ролик ещё делается
 document.addEventListener("visibilitychange", () => {
+  const run = VIDEO_RUN;
+  if (run && !run.dead) {
+    if (document.hidden) run.hiddenAt = Date.now();
+    else if (run.hiddenAt) {
+      const now = Date.now();
+      if (now - run.hiddenAt > VIDEO_STALL.hidden) { run.resumeAt = now; run.base = now; }
+      run.hiddenAt = 0;
+      setTimeout(() => run.check && run.check(), VIDEO_STALL.resume + 1000);
+    }
+  }
   if (!document.hidden) { if (VIDEO_BUSY && !WAKE) wakeOn(); if (TITLE_BLINK) { clearInterval(TITLE_BLINK); TITLE_BLINK = null; document.title = TITLE0; } }
 });
 function askNotify() { try { if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {}); } catch (_) {} }
@@ -2908,7 +2949,8 @@ async function videoButton(btn, text, msg, opt = {}) {
     if (pt.length > lim) { const sents = pt.match(/[^.!?…]+[.!?…]*\s*/g) || [pt]; let cut = ""; for (const x of sents) { if ((cut + x).length > lim && cut) break; cut += x; } text = cut.trim(); msg = null; vidNote(btn, LL(`ℹ️ На бесплатном тарифе ролик до ${PLAN.videoSec} секунд, поэтому в нём начало ответа.`, `ℹ️ On the free plan videos are up to ${PLAN.videoSec} seconds, so this one uses the start of the answer.`)); }
   }
   btn.disabled = true;
-  const label = (s) => { btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
+  // подпись на кнопке = продвижение сборки; после остановки сторожем поздние подписи прерванной сборки не пишутся
+  const label = (s) => { if (btn._run && btn._run.dead) return; vidProgress(); btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
   // секундомер: идёт, пока видео собирается, и остаётся с итоговым временем
   const timer = btn.previousElementSibling && btn.previousElementSibling.classList.contains("vid-timer") ? btn.previousElementSibling : null;
   const t0 = Date.now();
@@ -2917,6 +2959,8 @@ async function videoButton(btn, text, msg, opt = {}) {
   if (timer) { timer.hidden = false; timer.textContent = "0:00"; timer.classList.remove("done"); tick = setInterval(() => (timer.textContent = fmt()), 1000); fitRow(btn.closest(".msg-actions")); }
   const stopTimer = (ok) => { if (!timer) return; clearInterval(tick); timer.textContent = fmt(); if (ok) timer.classList.add("done"); else timer.hidden = true; };
   try {
+    await vidGuard(async (run) => {
+    btn._run = run;
     const chat = CHAT;
     const p = CFG.presets[chat.preset] || {};
     const emoji = chat.emoji || p.icon || "💬";
@@ -2990,6 +3034,7 @@ async function videoButton(btn, text, msg, opt = {}) {
     const tEnc = Date.now();
     try { blob = await encodeVideo(scene, pcm, (k) => label(`⏳ ${Math.round(k * 100)}%`)); }
     finally { if (scene.destroy) scene.destroy(); }
+    if (run.dead) return; // сборку уже остановил сторож: прерванный ролик не подставляем
     if (scene.log) scene.log(`видео собрано за ${Math.round((Date.now() - tEnc) / 1000)} с; ${own ? "своя запись" : "озвучка"} заняла ${tVoice} с; всего ${Math.round((Date.now() - tStart) / 1000)} с`);
     if (scene.meta) scene.meta({ buildSec: Math.round((Date.now() - tStart) / 1000) });
     const name = (title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Ответ") + (blob.type.includes("webm") ? ".webm" : ".mp4");
@@ -3025,8 +3070,10 @@ async function videoButton(btn, text, msg, opt = {}) {
     apiPost("/video-made", { creative: !!scene.frame, sec: Math.round(pcm.length / VRATE), name: profile().name || "", ...devInfo() }).catch(() => {});
     if (PLAN && PLAN.plan !== "owner") loadPlan();
     if (opt.autoShare) openShare(btn._ready, btn._ctx);
+    });
   } catch (err) {
     console.error(err);
+    btn._run = null;
     btn.disabled = false;
     label("🎬 Видео");
     stopTimer(false);
@@ -3101,11 +3148,13 @@ async function editVideo(btn, msg, notes) {
   const prev = btn._ready || null, eb = btn.closest(".msg-actions").parentElement.querySelector(".vid-edit");
   if (eb) eb.disabled = true;
   btn.disabled = true;
-  const label = (s) => { btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
+  const label = (s) => { if (btn._run && btn._run.dead) return; vidProgress(); btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
   const n = (V.edits || 0) + 1, b = V.brief;
   // строка с причиной прошлой неудачной правки убирается при новой попытке
   { const w = btn.closest(".msg-actions").parentElement.querySelector(".vid-why"); if (w) w.remove(); }
   try {
+    await vidGuard(async (run) => {
+    btn._run = run;
     const raw = await VDB.get("pcm:" + V.id);
     if (!raw) throw new Error(T("звук ролика не сохранился на этом устройстве"));
     const base = await blobToPcm(raw);
@@ -3122,6 +3171,7 @@ async function editVideo(btn, msg, notes) {
     let blob;
     try { blob = await encodeVideo(scene, pcm, (k) => label(`⏳ ${Math.round(k * 100)}%`)); }
     finally { if (scene.destroy) scene.destroy(); }
+    if (run.dead) return; // сборку уже остановил сторож
     if (scene.log) scene.log(`правка ${n}: видео собрано`);
     const name = (b.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Ответ") + (blob.type.includes("webm") ? ".webm" : ".mp4");
     btn._ready = new File([blob], name, { type: blob.type });
@@ -3134,8 +3184,10 @@ async function editVideo(btn, msg, notes) {
     label("✈️ Отправить");
     vidNote(btn, T(`✏️ Правки внесены (${n} из ${VID_EDITS})`));
     videoDone(true, b.title);
+    });
   } catch (err) {
     console.error(err);
+    btn._run = null;
     if (/аккаунт|account|закончил|left|лимит|limit|правок/i.test(err.message || "")) toast(err.message);
     btn._ready = prev;
     label(prev ? "✈️ Отправить" : "🎬 Видео");
@@ -4453,10 +4505,11 @@ async function encodeFast(scene, pcm, progress, noAudio) {
     ve.encode(f, { keyFrame: i % (VFPS * 2) === 0 });
     f.close();
     if (src !== scene.canvas && src.close) src.close();
-    while (ve.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
+    for (const q0 = Date.now(); ve.encodeQueueSize > 6;) { if (fail) throw fail; if (Date.now() - q0 > VIDEO_STALL.enc) throw new Error(LL("кодировщик видео перестал отвечать", "the video encoder stopped responding")); await new Promise((r) => setTimeout(r, 4)); }
     if (i % 15 === 0) { progress(i / frames); await new Promise((r) => setTimeout(r, 0)); }
   }
-  await ve.flush(); if (ae) await ae.flush();
+  const flushT = (x) => Promise.race([x.flush(), new Promise((_, rej) => setTimeout(() => rej(new Error(LL("кодировщик не завершил видео", "the encoder didn't finish the video"))), VIDEO_STALL.enc))]);
+  await flushT(ve); if (ae) await flushT(ae);
   if (fail) throw fail;
   muxer.finalize();
   progress(1);
@@ -4648,7 +4701,7 @@ function addSfx(pcm, subs, speech, outro, nPhotos) {
 let MUSIC = null;
 async function musicList() {
   if (MUSIC) return MUSIC;
-  try { MUSIC = (await (await fetch("music/music.json?t=" + Date.now(), { cache: "no-store" })).json()).tracks || []; } catch (_) { MUSIC = []; }
+  try { MUSIC = (await (await fetchT("music/music.json?t=" + Date.now(), { cache: "no-store" }, 30000)).json()).tracks || []; } catch (_) { MUSIC = []; }
   return MUSIC;
 }
 // трек лежит на сервере приложения (или в папке music/, если указан file)
@@ -4686,7 +4739,7 @@ const MOOD_GAIN = { joyful: 1, calm: 0.9, tender: 0.9, sad: 0.7, tense: 0.45, tr
 async function moodPlan(subs, speech) {
   if (speech < 45 || !subs || subs.length < 8) return null;
   try {
-    const r = await fetch(CFG.proxy + "/music-moods", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, lines: subs.map((x) => x.text) }) });
+    const r = await fetchT(CFG.proxy + "/music-moods", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, lines: subs.map((x) => x.text) }) }, 60000);
     if (!r.ok) return null;
     const seg = ((await r.json()).segments || []).filter((x) => x.from < subs.length);
     if (!seg.length) return null;
@@ -4707,7 +4760,7 @@ async function moodPlan(subs, speech) {
 const TRACK_PCM = new Map();
 async function trackPcm(tr) {
   if (TRACK_PCM.has(tr.id)) return TRACK_PCM.get(tr.id);
-  const buf = await (await fetch(musicSrc(tr))).arrayBuffer();
+  const buf = await (await fetchT(musicSrc(tr), {}, 120000)).arrayBuffer();
   const au = await new OfflineAudioContext(1, 1, VRATE).decodeAudioData(buf);
   // пересэмплируем в моно 48 кГц
   const off = new OfflineAudioContext(1, Math.ceil(au.duration * VRATE), VRATE);
@@ -5443,7 +5496,7 @@ const _extractCode = (...a) => extractCode(...a);
 function creativeStyle() { try { return store.get("creativeStyle:" + SESSION.user) || ""; } catch (_) { return ""; } }
 async function loadStyleList() {
   try {
-    const r = await fetch("styles/index.json", { cache: "no-cache" });
+    const r = await fetchT("styles/index.json", { cache: "no-cache" }, 30000);
     if (!r.ok) return [];
     const a = await r.json();
     return Array.isArray(a) ? a.filter((s) => s && s.id).sort((x, y) => (+x.n || 0) - (+y.n || 0)) : [];
@@ -5462,11 +5515,12 @@ async function directorCall(messages, onChars, model, system, ctl) {
   // умершее или потерянное задание один раз запускаем заново тем же запросом (retryJob: сервер не считает его лишним обращением);
   // недописанный текст умершего задания отбрасывается
   let retryJob = null, r;
+  const myRun = VIDEO_RUN;
   for (let attempt = 0; ; attempt++) {
-  r = await fetch(CFG.proxy + "/chat", {
+  r = await fetchT(CFG.proxy + "/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user: SESSION.user, password: SESSION.password, model: model || creativeModel(), web: false, purpose: "video", videoId: CUR_VID, ...(CUR_EDIT_OF ? { editOf: CUR_EDIT_OF } : {}), ...(retryJob ? { retryJob } : {}), system: system || (STYLE_RUN && STYLE_RUN.sys) || DIRECTOR_PROMPT, messages, bg: true }),
-  });
+  }, 120000);
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "Claude не ответил"); }
   // сервер пишет код сам и отдаёт номер задания: забираем текст по кускам.
   // Если телефон ушёл в фон или пропала связь, просто продолжаем, когда он вернётся.
@@ -5477,10 +5531,12 @@ async function directorCall(messages, onChars, model, system, ctl) {
   for (;;) {
     await new Promise((res) => setTimeout(res, DIRECTOR_WAIT.poll));
     if (ctl && ctl.cancel) throw new Error("ожидание ответа прервано");
+    if (myRun && myRun.dead) throw new Error("сборка ролика остановлена");
     let d;
     try {
-      const q = await fetch(CFG.proxy + "/job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, job, from: out.length }) });
+      const q = await fetchT(CFG.proxy + "/job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: SESSION.user, password: SESSION.password, job, from: out.length }) }, 30000);
       d = await q.json();
+      if (q.ok) vidProgress();
       if (!q.ok) throw Object.assign(new Error(d.error || "Задание потерялось"), { fatal: q.status === 404 });
       errs = 0;
     } catch (e) {
@@ -5644,7 +5700,7 @@ async function makeCreativeScene149(v, label) {
   STYLE_RUN = null;
   if (styleId) {
     try {
-      const getF = async (f) => { const r = await fetch(`styles/${encodeURIComponent(styleId)}/${f}`); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.text(); };
+      const getF = async (f) => { const r = await fetchT(`styles/${encodeURIComponent(styleId)}/${f}`, {}, 60000); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.text(); };
       let exErr = null;
       const [libText, docText, exText] = await Promise.all([getF("lib.js"), getF("doc.md"), getF("example.js").catch((e) => { exErr = e; return null; })]);
       const m = libText.match(/(?:^|\n)\s*(?:const|var|let)\s+([A-Za-z_$][\w$]*)\s*=/);
@@ -5955,7 +6011,7 @@ async function makeCreativeScene(v, label, opt = {}) {
   STYLE_RUN = null;
   if (styleId) {
     try {
-      const getF = async (f) => { const r = await fetch(`styles/${encodeURIComponent(styleId)}/${f}`); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.text(); };
+      const getF = async (f) => { const r = await fetchT(`styles/${encodeURIComponent(styleId)}/${f}`, {}, 60000); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.text(); };
       let exErr = null;
       const [libText, docText, exText] = await Promise.all([getF("lib.js"), getF("doc.md"), getF("example.js").catch((e) => { exErr = e; return null; })]);
       const m = libText.match(/(?:^|\n)\s*(?:const|var|let)\s+([A-Za-z_$][\w$]*)\s*=/);
