@@ -296,6 +296,29 @@ async function callAnthropic(key, payload, orModels, signal) {
   return new Response(t, { status: res.status, headers: { "content-type": res.headers.get("content-type") || "application/json" } });
 }
 
+// ПОЛНАЯ ВЕРСИЯ РОЛИКОВ (v156): творческие ролики пользователей из FULL_VIDEO_USERS (по умолчанию yuri и amanda)
+// идут напрямую на api.anthropic.com с ключом Anthropic сервера (ANTHROPIC_KEY, иначе личный ключ), мимо xpiki.
+// Если прямой канал отказал (ключ, баланс, перегрузка, сеть), запрос уходит обычным путём через xpiki; via говорит, кто ответил
+const FULL_VIDEO = () => env("FULL_VIDEO_USERS", "yuri,amanda").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+async function videoFetch(key, payload, orModels, signal, direct) {
+  if (direct) {
+    const dk = (env("ANTHROPIC_KEY") || "").trim() || key;
+    if (dk) {
+      try {
+        const r = await fetch(API, { method: "POST", signal, headers: { "x-api-key": dk, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify(payload) });
+        // 400 — ошибка самого запроса (её разбирает вызывающий: кэш и т.п.), прямой канал при этом исправен
+        if (r.ok || r.status === 400) return { res: r, via: "direct" };
+        console.log("прямой канал отказал", r.status, (await r.text()).slice(0, 200));
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        console.log("прямой канал: сеть", String(e).slice(0, 200));
+      }
+    }
+    return { res: await callAnthropic(key, payload, orModels, signal), via: "xpiki" };
+  }
+  return { res: await callAnthropic(key, payload, orModels, signal), via: null };
+}
+
 // ОСНОВНОЙ КАНАЛ xpiki: если в переменных сервиса задан XPIKI_KEY, запросы к Claude сначала идут
 // через api.xpiki.com (экономия). Если xpiki недоступен (ключ отклонён, кончился баланс, сервер не отвечает
 // после всех повторов), запрос уходит на запасной канал: свой ключ Anthropic (решение Юрия 02.12.2026).
@@ -538,15 +561,15 @@ function stripCache(payload) {
 // JOB_BEAT: отметка жизни задания пишется по таймеру, даже пока от модели нет кусков (телефон считает задание умершим через 180 с без отметки);
 // JOB_STALL: от модели нет ни байта дольше этого (до первого байта или посреди потока) — запрос прерывается:
 // без текста повторяется в том же цикле попыток, с текстом задание завершается ошибкой «Claude прервал ответ»
-async function jobRun(kv, id, owner, key, payload, selfUrl, orModels) {
+async function jobRun(kv, id, owner, key, payload, selfUrl, orModels, direct) {
   const BEAT = Number(env("JOB_BEAT_MS", "15000")), STALL = Number(env("JOB_STALL_MS", "240000"));
-  let text = "", stop = null, err = null, saved = 0, last = 0, finished = false, wq = Promise.resolve();
+  let text = "", stop = null, err = null, saved = 0, last = 0, finished = false, wq = Promise.resolve(), via = null, usage = null;
   // записи о задании идут строго по очереди: отметка жизни не может лечь после итоговой записи done
   const put = (done) => (wq = wq.then(async () => {
     if (finished && !done) return;
     const at = kv.atomic();
     for (let i = Math.floor(saved / JOB_PART); i <= Math.floor(text.length / JOB_PART); i++) at.set(["cjob", id, "p", i], text.slice(i * JOB_PART, (i + 1) * JOB_PART), JOB_TTL);
-    at.set(["cjob", id, "m"], { user: owner, len: text.length, stop, err, done: !!done, t: Date.now() }, JOB_TTL);
+    at.set(["cjob", id, "m"], { user: owner, len: text.length, stop, err, done: !!done, t: Date.now(), via, usage }, JOB_TTL);
     await at.commit(); saved = text.length; last = Date.now();
   }).catch((e) => console.log("job flush", String(e))));
   const flush = (done) => { if (done) finished = true; return put(done); };
@@ -559,14 +582,13 @@ async function jobRun(kv, id, owner, key, payload, selfUrl, orModels) {
     for (let a = 0; a < 4; a++) {
       ctl = new AbortController(); lastByte = Date.now();
       let res;
-      try { res = await callAnthropic(key, payload, orModels, ctl.signal); }
+      try { const vr = await videoFetch(key, payload, orModels, ctl.signal, direct); res = vr.res; via = vr.via; }
       catch (e) { if (ctl.signal.aborted && a < 3) { console.log("job: нет ответа модели, повтор", a + 1); continue; } throw ctl.signal.aborted ? new Error("Claude не ответил") : e; }
       if (!res.ok) {
         const t = await res.text();
         if (res.status === 400 && /cache_control|cache|ttl/i.test(t) && stripCache(payload)) continue;
         if (res.status === 400 && payload.tools && /tool/i.test(t)) { delete payload.tools; continue; }
         if (res.status === 400 && payload.output_config && /effort|output_config/i.test(t)) { delete payload.output_config; continue; }
-        if (res.status === 400 && payload.thinking && /thinking/i.test(t)) { delete payload.thinking; continue; }
         if ([429, 500, 502, 503, 529].includes(res.status) && a < 3) { await new Promise((r) => setTimeout(r, 6000 * (a + 1))); continue; }
         throw new Error(res.status === 529 ? "Claude перегружен, попробуйте через минуту" : res.status === 429 ? "Слишком много запросов, подождите немного" : "Claude сейчас недоступен (" + res.status + ")");
       }
@@ -584,7 +606,8 @@ async function jobRun(kv, id, owner, key, payload, selfUrl, orModels) {
             if (!line.startsWith("data:")) continue;
             let ev; try { ev = JSON.parse(line.slice(5)); } catch (_) { continue; }
             if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") text += ev.delta.text;
-            else if (ev.type === "message_delta" && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
+            else if (ev.type === "message_start" && ev.message?.usage) usage = { ...ev.message.usage };
+            else if (ev.type === "message_delta") { if (ev.delta?.stop_reason) stop = ev.delta.stop_reason; if (ev.usage) usage = { ...(usage || {}), ...ev.usage }; }
             else if (ev.type === "error") err = "Claude прервал ответ";
           }
           if (Date.now() - last > 1500) await flush(false);
@@ -1694,7 +1717,7 @@ export async function handler(req, info) {
     let text = "";
     for (let i = p0; i * JOB_PART < m.len; i++) text += (await kv.get(["cjob", id, "p", i])).value || "";
     text = text.slice(from - p0 * JOB_PART);
-    return json({ text, done: m.done, stop: m.stop, err: m.err, age: Date.now() - m.t }, 200, h);
+    return json({ text, done: m.done, stop: m.stop, err: m.err, age: Date.now() - m.t, via: m.via || null, usage: m.done ? m.usage || null : null }, 200, h);
   }
   // настроение по ходу рассказа — для смены фоновой музыки в длинном ролике
   if (url.pathname === "/music-moods") {
@@ -1769,7 +1792,7 @@ export async function handler(req, info) {
         await kvInc(kv, ["cvt", user.id], 1, 0); await kvInc(kv, ["cvm", user.id, MONTH()], 1, 40);
         // ролик этого человека: к нему потом можно прислать правки
         try { await kv.set(["cvown", user.id, vid], 1, { expireIn: 40 * 86400_000 }); } catch (e) { console.log("cvown", String(e)); }
-      } else if (calls >= Number(env("CREATIVE_CALLS", "40"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
+      } else if (calls >= Number(env("CREATIVE_CALLS", "12"))) return json({ error: "Слишком много правок одного ролика", code: "creative_calls" }, 429, h);
       if (!isRetry) await kvInc(kv, callsKey, 1, 2);
     } else {
       // проверки и счётчики параллельно: на каждом вопросе минус несколько обращений к KV подряд
@@ -1834,13 +1857,14 @@ export async function handler(req, info) {
     const rest = Array.isArray(payload.system) ? payload.system : payload.system ? [{ type: "text", text: String(payload.system) }] : [];
     payload.system = [{ type: "text", text: skillsSys, cache_control: { type: "ephemeral", ttl: "1h" } }, ...rest];
   }
+  const fullDirect = body.purpose === "video" && !user.acct && FULL_VIDEO().includes(user.id);
   // творческий ролик: пишем на сервере, телефону сразу отдаём номер задания
   if (body.purpose === "video" && body.bg) {
     const kv = await kvOpen();
     if (kv) {
       const id = rnd(16);
       await kv.set(["cjob", id, "m"], { user: user.id, len: 0, stop: null, err: null, done: false, t: Date.now() }, JOB_TTL);
-      jobRun(kv, id, user.id, key, payload, url.origin, orModels).catch((e) => console.log("job", String(e)));
+      jobRun(kv, id, user.id, key, payload, url.origin, orModels, fullDirect).catch((e) => console.log("job", String(e)));
       return json({ job: id }, 200, h);
     }
   }
@@ -1848,16 +1872,17 @@ export async function handler(req, info) {
     const gs = await geminiLiveStream(payload).catch(() => null);
     if (gs) return new Response(gs, { status: 200, headers: { ...h, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
   }
-  let res = await callAnthropic(key, payload, orModels);
+  const send = async () => fullDirect ? (await videoFetch(key, payload, orModels, undefined, true)).res : await callAnthropic(key, payload, orModels);
+  let res = await send();
   // Если что-то из дополнительных настроек не принято — повторяем без него
   for (let i = 0; i < 3 && res.status === 400; i++) {
     const text = await res.text();
-    if (/cache_control|cache|ttl/i.test(text) && stripCache(payload)) { res = await callAnthropic(key, payload, orModels); continue; }
+    if (/cache_control|cache|ttl/i.test(text) && stripCache(payload)) { res = await send(); continue; }
     if (payload.thinking && /thinking|effort|output_config/i.test(text)) { delete payload.thinking; delete payload.output_config; }
     else if (payload.output_config && /effort|output_config/i.test(text)) delete payload.output_config;
     else if (payload.tools && /tool/i.test(text)) delete payload.tools;
     else return json({ error: "Ошибка запроса", details: text.slice(0, 500) }, 400, h);
-    res = await callAnthropic(key, payload, orModels);
+    res = await send();
   }
 
   if (!res.ok) {

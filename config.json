@@ -65,7 +65,8 @@
         "ask"
       ],
       "readAloud": false,
-      "bigText": false
+      "bigText": false,
+      "fullVideo": true
     },
     "amanda": {
       "lang": "en",
@@ -78,7 +79,8 @@
       "readAloud": false,
       "bigText": false,
       "videoAsk": true,
-      "opusOnly": true
+      "opusOnly": true,
+      "fullVideo": true
     }
   },
   "presets": {
