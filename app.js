@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 156;
+const APP_VER = 157;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -3103,6 +3103,8 @@ async function editVideo(btn, msg, notes) {
   btn.disabled = true;
   const label = (s) => { btn.textContent = s; fitRow(btn.closest(".msg-actions")); };
   const n = (V.edits || 0) + 1, b = V.brief;
+  // строка с причиной прошлой неудачной правки убирается при новой попытке
+  { const w = btn.closest(".msg-actions").parentElement.querySelector(".vid-why"); if (w) w.remove(); }
   try {
     const raw = await VDB.get("pcm:" + V.id);
     if (!raw) throw new Error(T("звук ролика не сохранился на этом устройстве"));
@@ -3138,6 +3140,13 @@ async function editVideo(btn, msg, notes) {
     btn._ready = prev;
     label(prev ? "✈️ Отправить" : "🎬 Видео");
     vidNote(btn, "⚠️ " + T("Правки не получились, остался прежний ролик."));
+    // v157: под строкой — настоящая причина одной строкой, чтобы было видно, что случилось
+    try {
+      const m0 = String((err && err.message) || err || "").replace(/\s+/g, " ").trim();
+      const why = !m0 ? LL("неизвестная ошибка", "unknown error") : /[а-яё]/i.test(m0) ? m0 : LL("ошибка при сборке видео: ", "video build error: ") + m0;
+      const note = btn.closest(".msg-actions").nextElementSibling;
+      if (note && note.classList.contains("vid-note")) { const w = el("div", "vid-note vid-why"); w.textContent = LL("Причина: ", "Reason: ") + why.slice(0, 160); note.after(w); }
+    } catch (_) {}
     videoDone(false, "");
   } finally {
     CUR_EDIT_OF = null; btn.disabled = false; VIDEO_BUSY = false; waitNote(btn, false); wakeOff();
