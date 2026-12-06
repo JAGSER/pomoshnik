@@ -1159,16 +1159,17 @@ export async function handler(req, info) {
     const deep = b.model === "deepseek";
     const model = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].includes(b.model) ? b.model : env("MONTAGE_CLAUDE_MODEL", "claude-opus-5-5");
     const system = b.system ? [{ type: "text", text: String(b.system).slice(0, 200000), cache_control: { type: "ephemeral" } }] : undefined;
+    // монтаж: Claude только напрямую через api.anthropic.com своим ключом, без xpiki (решение Юрия 07.12.2026)
     const akey = (env("ANTHROPIC_KEY") || env("KEY_YURI") || "").trim();
     if (!akey) return json({ error: "Нет ключа Claude" }, 500, h);
     const call = async () => {
       // DeepSeek (через OpenRouter): технические правки кода графики
       const res = deep && orKey()
         ? await callOpenRouter({ model: "deepseek", max_tokens: Math.min(32000, Number(b.max_tokens) || 16000), ...(system ? { system } : {}), messages }, env("MONTAGE_DEEPSEEK_MODELS", "~deepseek/deepseek-pro-latest,deepseek/deepseek-v4.1-flash").split(",").map((x) => x.trim()).filter(Boolean))
-        : await anthropicFetch(akey, { model: deep ? "claude-sonnet-5-5" : model, max_tokens: Math.min(32000, Number(b.max_tokens) || 16000), ...(system ? { system } : {}), messages });
+        : await fetch(API, { method: "POST", headers: { "x-api-key": akey, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model: deep ? "claude-sonnet-5-5" : model, max_tokens: Math.min(32000, Number(b.max_tokens) || 16000), ...(system ? { system } : {}), messages }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return { error: d.error?.message || ("Claude " + res.status) };
-      return { text: (d.content || []).filter((x) => x.type === "text").map((x) => x.text).join(""), usage: d.usage, via: deep && orKey() ? "deepseek" : (deep ? "claude-sonnet-5-5 (нет ключа OpenRouter)" : model) };
+      return { text: (d.content || []).filter((x) => x.type === "text").map((x) => x.text).join(""), usage: d.usage, via: deep && orKey() ? "deepseek" : (deep ? "claude-sonnet-5-5 напрямую (нет ключа OpenRouter)" : model + " напрямую") };
     };
     // долгий ответ: сервер ждёт Claude сам, браузер забирает результат через /montage-job
     if (kv) {
