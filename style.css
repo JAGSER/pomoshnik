@@ -535,3 +535,5 @@ button.think-toggle { font: inherit; font-size: .8em; }
 .app-ver { margin: 18px 0 6px; text-align: center; color: var(--muted); font-size: .8em; opacity: .8; }
 
 .voice-group { list-style: none; padding: 16px 14px 6px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #6E655A); }
+/* строки списка голосов не должны брать оформление полноэкранного голосового режима (.voice) */
+.voice-list .voice { position: static; inset: auto; z-index: auto; padding: 0; flex-direction: row; align-items: center; color: inherit; }
