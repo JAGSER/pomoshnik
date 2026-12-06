@@ -24,7 +24,7 @@ function env(name, def = "") {
 function cors(origin) {
   const allowed = env("ALLOWED_ORIGIN", "*");
   // основной адрес приложения и старый, с которого идёт переезд, разрешены всегда
-  const list = allowed.split(",").map((s) => s.trim()).concat(["https://pomoshnik.ai", "https://www.pomoshnik.ai", "https://ai.duetplay.app", "https://video.duetplay.app", "https://shuster.pomoshnik.ai"]);
+  const list = allowed.split(",").map((s) => s.trim()).concat(["https://pomoshnik.ai", "https://www.pomoshnik.ai", "https://ai.duetplay.app", "https://video.duetplay.app", "https://shuster.pomoshnik.ai", "https://book.pomoshnik.ai"]);
   const ok = list.includes("*") || list.includes(origin);
   return {
     "Access-Control-Allow-Origin": ok ? (list.includes("*") ? "*" : origin) : "null",
