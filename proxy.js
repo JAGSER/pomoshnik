@@ -1413,6 +1413,19 @@ export async function handler(req, info) {
     await kv.set(["lead", lead.at + "-" + rnd(4)], lead);
     return json({ ok: true }, 200, h);
   }
+  // избранные голоса: общий список для всех, менять может только администратор
+  if (url.pathname === "/voice-favs") {
+    const kv = await kvOpen(); if (!kv) return json({ favs: [] }, 200, h);
+    let favs = (await kv.get(["voicefavs"])).value || [];
+    if (body.action === "toggle") {
+      if (!ADMINS().includes(user.id) || user.acct) return json({ error: "Нет доступа" }, 403, h);
+      const v = String(body.voice || "");
+      if (!/^[A-Za-z]{3,20}$/.test(v) && !isFishVoice(v)) return json({ error: "Не указан голос" }, 400, h);
+      favs = favs.includes(v) ? favs.filter((x) => x !== v) : [v, ...favs];
+      await kv.set(["voicefavs"], favs.slice(0, 200));
+    }
+    return json({ favs }, 200, h);
+  }
   // администратор: заявки и ручная смена тарифа
   if (url.pathname === "/admin") {
     if (!ADMINS().includes(user.id) || user.acct) return json({ error: "Нет доступа" }, 403, h);

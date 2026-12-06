@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 160;
+const APP_VER = 161;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -2094,6 +2094,22 @@ const FISH_VOICES = [
   ["fish:9e0f6d31f2584985bd591e6c2b09d1a1", "Fish Audio", "Сидорович"],
 ];
 const ALL_VOICES = VOICES.concat(FISH_VOICES);
+// общее избранное голосов (отмечает администратор, видят все); хранится на сервере, копия в телефоне
+let VOICE_FAVS = (() => { try { return store.get("voiceFavs") || []; } catch (_) { return []; } })();
+let VOICE_FAVS_T = 0;
+async function loadVoiceFavs() {
+  if (Date.now() - VOICE_FAVS_T < 60000 || !SESSION) return;
+  VOICE_FAVS_T = Date.now();
+  try {
+    const r = await fetch(CFG.proxy + "/voice-favs", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user: SESSION.user, password: SESSION.password }) });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.favs)) return;
+    const changed = JSON.stringify(d.favs) !== JSON.stringify(VOICE_FAVS);
+    VOICE_FAVS = d.favs; store.set("voiceFavs", VOICE_FAVS);
+    if (changed && !$("#voice-box").hidden && !$("#screen-settings").hidden) openSettings();
+  } catch (_) {}
+}
 function voiceLabel(v) { const f = ALL_VOICES.find((x) => x[0] === v); return f ? (f[2] || f[0]) : v; }
 function userVoice() {
   return (SESSION && store.get("voice:" + SESSION.user)) || me().voice || (CFG.voice || {}).name || "Algieba";
@@ -2540,8 +2556,14 @@ function openSettings() {
   vt.innerHTML = `<span>🎙 ${esc(voiceLabel(cur))}</span><span class="vdesc">${esc(curDesc)}</span><span class="vt-arrow">${vb.hidden ? "Выбрать ›" : "Свернуть ˄"}</span>`;
   vt.setAttribute("aria-expanded", String(!vb.hidden));
   vt.onclick = () => { vb.hidden = !vb.hidden; if (vb.hidden) stopPreview(); openSettings(); };
-  ALL_VOICES.forEach(([name, desc, label]) => {
-    if (name === FISH_VOICES[0][0]) { const g = el("li", "voice-group"); g.textContent = "Голоса Fish Audio"; list.append(g); }
+  const favs = VOICE_FAVS.filter((v) => ALL_VOICES.some((x) => x[0] === v));
+  const rows = favs.map((v) => ["★fav", ALL_VOICES.find((x) => x[0] === v)])
+    .concat(ALL_VOICES.map((x) => [x[0] === FISH_VOICES[0][0] ? "fish" : "", x]));
+  if (favs.length) { const g = el("li", "voice-group"); g.textContent = "⭐ Избранное"; list.append(g); }
+  let favEnded = !favs.length;
+  rows.forEach(([grp, [name, desc, label]]) => {
+    if (!favEnded && grp !== "★fav") { favEnded = true; const g = el("li", "voice-group"); g.textContent = "Голоса Gemini"; list.append(g); }
+    if (grp === "fish") { const g = el("li", "voice-group"); g.textContent = "Голоса Fish Audio"; list.append(g); }
     const li = el("li", "voice" + (name === cur ? " on" : ""));
     const pick = el("button", "voice-pick");
     pick.innerHTML = `<span class="vname">${esc(label || name)}</span><span class="vdesc">${esc(desc)}</span>${name === cur ? '<span class="vcheck">✓</span>' : ""}`;
@@ -2567,9 +2589,30 @@ function openSettings() {
         toast(err && err.message ? err.message : "Не удалось загрузить голос");
       }
     };
-    li.append(pick, play);
+    li.append(pick);
+    if (me().admin) {
+      const star = el("button", "icon-btn voice-fav");
+      const isFav = VOICE_FAVS.includes(name);
+      star.textContent = isFav ? "★" : "☆";
+      star.setAttribute("aria-label", (isFav ? "Убрать из избранного " : "В избранное ") + (label || name));
+      star.onclick = async () => {
+        star.disabled = true;
+        try {
+          const r = await fetch(CFG.proxy + "/voice-favs", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user: SESSION.user, password: SESSION.password, action: "toggle", voice: name }) });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || "Не получилось");
+          VOICE_FAVS = d.favs || []; store.set("voiceFavs", VOICE_FAVS);
+          toast(VOICE_FAVS.includes(name) ? "Добавлено в избранное у всех" : "Убрано из избранного");
+          openSettings();
+        } catch (err) { star.disabled = false; toast(err.message || "Не получилось"); }
+      };
+      li.append(star);
+    }
+    li.append(play);
     list.append(li);
   });
+  loadVoiceFavs();
   const prep = $("#prep-samples");
   prep.hidden = !me().admin;
   if (!prep.disabled) { prep.textContent = "Подготовить все образцы голосов"; prep.onclick = () => prepareAllSamples(prep); }
