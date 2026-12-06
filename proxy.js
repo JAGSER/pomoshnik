@@ -1268,7 +1268,9 @@ export async function handler(req, info) {
     return json({ ok: true, user: id, models: PLANS[plan].models, webSearch: PLANS[plan].web, plan }, 200, h);
   }
 
-  const user = await auth(body, ip);
+  // book.pomoshnik.ai (Storybook Splitter): голоса, образцы и озвучка без входа, как у администратора
+  const BOOK = (req.headers.get("Origin") || "") === "https://book.pomoshnik.ai" && /^\/(tts|sample|voice-favs)$/.test(url.pathname);
+  const user = BOOK ? { id: ADMINS()[0] } : await auth(body, ip);
   if (user.err) return json({ error: user.err, gone: !!user.gone }, user.status, h);
   const plan = user.acct ? await planOf(user) : null, P = plan ? PLANS[plan] : null;
   if (P) { user.models = P.models; user.webSearch = P.web; user.maxTokens = P.maxTokens; }
