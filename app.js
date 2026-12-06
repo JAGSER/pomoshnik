@@ -115,7 +115,7 @@ function track(name, data) {
 }
 
 /* ===== Версия приложения: одно место; вместе с ней меняются ?v= в index.html, meta app-ver и CACHE в sw.js ===== */
-const APP_VER = 158;
+const APP_VER = 159;
 // разметка и скрипт разных версий (кэш сервера отдал старый index.html к новому app.js или наоборот):
 // один раз за сеанс перезагружаем страницу, мимо кэша
 (() => {
@@ -1997,6 +1997,104 @@ const VOICES = [
   ["Leda", "молодой"], ["Puck", "бодрый"], ["Laomedeia", "бодрый"], ["Sadachbia", "живой"], ["Zephyr", "яркий"],
   ["Autonoe", "яркий"], ["Fenrir", "эмоциональный"], ["Pulcherrima", "напористый"], ["Enceladus", "с придыханием"], ["Algenib", "с хрипотцой"],
 ];
+// Голоса Fish Audio из закладок и лайков: озвучка через бесплатную модель s3-pro-free, при сбое сервер читает голосом Gemini
+const FISH_VOICES = [
+  ["fish:a214c44a905148e082c09f362fcbd23f", "Fish Audio", "Леонид Белозорович (Vice City)"],
+  ["fish:ee2a3066a880488398d44f634b54fb28", "Fish Audio", "Рогволд Суховерко (1С VECTOR)"],
+  ["fish:b2993455fc70422cbe9aba4ba6cf4752", "Fish Audio", "Юрий Лученко (ГТА 4)"],
+  ["fish:e1547d86f02845c3bae356904175f81d", "Fish Audio", "Валерий Котлов (PlayZero 2005)"],
+  ["fish:fba68a5588cf40efbc6e9b91d26b5659", "Fish Audio", "Александр Белявский (1С VECTOR 2002)"],
+  ["fish:56e81e3256b14a99b9d9c8a9b56bb1cc", "Fish Audio", "Антон Суховерко (Шенлонг)"],
+  ["fish:1f6946e0f9a74b39baab678721e94936", "Fish Audio", "Алексей Колган (ГТА 4)"],
+  ["fish:ce6e95510fef4c61ba486d4bf07c5ab1", "Fish Audio", "Александр Белявский (1С 2002)"],
+  ["fish:77303c95e36d4b3fb46f867d9c9d4b9b", "Fish Audio", "Иван Похмелкин (хулиган)"],
+  ["fish:08039435eae24654a1fa1b76e89c13d2", "Fish Audio", "Армен Джигарханян (Биг Смоук)"],
+  ["fish:8aca492933a74945acd89c0827a7df88", "Fish Audio", "Вячеслав Баранов (1С Логрус 2004)"],
+  ["fish:54520dd7fe004e6aa753f4d93af1b621", "Fish Audio", "Антон Колесников (энергичный)"],
+  ["fish:cb49e30af1fd487e94d08dd0f216bebe", "Fish Audio", "Александр Пожаров (1С Логрус 2004)"],
+  ["fish:fb25c597a3c74f7f852e16e115f7d431", "Fish Audio", "Виктор Петров (вдумчивый)"],
+  ["fish:e680dfcce6424b53be89751ee7cbcb69", "Fish Audio", "Sonic Boom"],
+  ["fish:33dd5b912d99484798c087a2e11ed86b", "Fish Audio", "Огненная Страсть"],
+  ["fish:2b1ad04eb3114e13b4460b442463871f", "Fish Audio", "й зломедого"],
+  ["fish:a4e2a4966ef445c7be3bc3118e07947e", "Fish Audio", "Молодой Аниме Персонаж"],
+  ["fish:e7905ddbb4024aec9d1ef019306fdb1e", "Fish Audio", "Энергичный Аниме Голос"],
+  ["fish:603d752f7a854202a238e95338704ce4", "Fish Audio", "Энергичная Аниме Девушка"],
+  ["fish:ca69a1c9d1ba4c269d351ff838b6e136", "Fish Audio", "Милая аниме-озвучка"],
+  ["fish:530cde4ae3684a7187c92456d2446f3a", "Fish Audio", "Игривый Аниме Голос"],
+  ["fish:5bb29ac8e3b1480da184b9a0168f97de", "Fish Audio", "Юная Аниме Девушка"],
+  ["fish:5d2773a9769e4fd9b790fa108f6c8e13", "Fish Audio", "Молодой Аниме Голос"],
+  ["fish:82bdb37d71fb469aa7ef5f3f5990ad72", "Fish Audio", "Аниме Персонаж Голос"],
+  ["fish:43c7343369464d91944394c4e361cfe6", "Fish Audio", "Аниме тян"],
+  ["fish:0c5957eb5ec548f5af8706e2e598e34a", "Fish Audio", "Аниме Девушка"],
+  ["fish:ea350146e3fc49d38ac2983d1378f0d7", "Fish Audio", "Энергичная Ведущая Игр"],
+  ["fish:c529f64189124fdeb5b372feac9105e0", "Fish Audio", "Голос Мастера Игр"],
+  ["fish:fc241c84c6574cc6909cc281e854a069", "Fish Audio", "Денис Некрасов (2009 игр)"],
+  ["fish:cf6c8d6194e548ad8316715bf3bf4e4f", "Fish Audio", "Ветеран Игр"],
+  ["fish:48f2bdf0a7a54064a16a5f4a630b0724", "Fish Audio", "Ника (для сериала)"],
+  ["fish:2492431d52b74957a973d3c7112bd494", "Fish Audio", "гг из сериала"],
+  ["fish:7eb084c75dac4353810eb62d833af4b4", "Fish Audio", "Бек сериал ты"],
+  ["fish:bc4a3a05e1594030a3645a9f59ff5338", "Fish Audio", "Китайский ИИ Сериал"],
+  ["fish:2f1a26385fd44942b75a34ae979c28fe", "Fish Audio", "Твинкл (Кероппи)"],
+  ["fish:0d968c7bc71546a5a20499073e258ccf", "Fish Audio", "Арима Кишо"],
+  ["fish:0a2b98c534a34d52a67f336efd005671", "Fish Audio", "Арима Кишо 2"],
+  ["fish:91b53d50e42a49358d6379d40ed5c3aa", "Fish Audio", "Леонард (Angry Birds)"],
+  ["fish:4a88687c53ab44ea90a6d89dad1ad4f7", "Fish Audio", "Колобок"],
+  ["fish:79216e5ffaa14ec7837ca5770f96a3a8", "Fish Audio", "Самый лучший фильм 2"],
+  ["fish:d6e51087e7184c7bb69e84c11266fe23", "Fish Audio", "Женщина для фильма"],
+  ["fish:cfcda66c8704453282425233d8e2a841", "Fish Audio", "Джеффри (Дети леса)"],
+  ["fish:f251a281c2e646ff996846304a077ed1", "Fish Audio", "Девушка из фильма"],
+  ["fish:2fe9af45dc3944d1a3befcc487288d0d", "Fish Audio", "Сторми 3 фильм"],
+  ["fish:fade9bc32b714b8c879be1dd64c203e7", "Fish Audio", "Опытный Голос Диктора"],
+  ["fish:4b87f9a1b5c94e6c88c8ac2fb7f24e53", "Fish Audio", "Диктор с базы долга"],
+  ["fish:ec7dffb8c913443690813a4c0450c6a7", "Fish Audio", "Голос Диктора"],
+  ["fish:534a93a50cb44424a8ca7ce182cce058", "Fish Audio", "Профессиональный Русскоязычный Диктор"],
+  ["fish:8ecbc81fe6a54017904d5f9332fee26d", "Fish Audio", "Диктор с Эмоциями"],
+  ["fish:81f9df7109dd4dbf8c0247e0f41a44eb", "Fish Audio", "Диктор три к"],
+  ["fish:209ea600d4d84416bea79c7edbee3dd0", "Fish Audio", "Молодой Диктор"],
+  ["fish:b49372e76d904482bc7f96510f29bcbc", "Fish Audio", "Московский Диктор"],
+  ["fish:4ce176b9b55841b8b172028fb65a9e2c", "Fish Audio", "Русский Диктор"],
+  ["fish:0214641f0a874c629aa40a63bf02355d", "Fish Audio", "Весёлый диктор"],
+  ["fish:521a89484b3a4309a1e434c7f86866bc", "Fish Audio", "Опытный Диктор"],
+  ["fish:96aa1135ecef4832b5508cd6d356ece1", "Fish Audio", "Диктор приключений"],
+  ["fish:59ee42b9946547e1ad0bcfb58ecc9f7e", "Fish Audio", "Уверенный Диктор"],
+  ["fish:475ca3267696414393d921734201fc87", "Fish Audio", "Спокойный Диктор"],
+  ["fish:ab167fe5fd8b4840a967cfe01e206621", "Fish Audio", "Диктор Суперфорсаж"],
+  ["fish:d7d547d835174708a2a6feb1af5d522b", "Fish Audio", "Диктор из ЗБ"],
+  ["fish:1ebbd60053b7446789f99beb35a1ec02", "Fish Audio", "Диктор три кота"],
+  ["fish:88b5c796d3cc4f169fae6d6527357c3b", "Fish Audio", "Ясный Женский Голос"],
+  ["fish:f2e2544810dc463d8625d863ede527e8", "Fish Audio", "Спокойный Мужчина"],
+  ["fish:682f9e9fa02d47c1a9b15115038fa0ef", "Fish Audio", "Женский"],
+  ["fish:a5d401aa54b24387815b05e80403bffe", "Fish Audio", "Омни 2 Спокойный женский"],
+  ["fish:325b3d57cb93411a84f5d0c4e8635fbd", "Fish Audio", "Омни 1 Тёплый женский"],
+  ["fish:5388df9875cb4ac0a047dbe3d71e5480", "Fish Audio", "Девочка"],
+  ["fish:4275826c235c4f8793600073b7b6fe71", "Fish Audio", "sidorovich"],
+  ["fish:2cb87b3ee8744407b305abd24a91aa17", "Fish Audio", "Денис"],
+  ["fish:718645303feb47a38174f5cb28a801f5", "Fish Audio", "Галыгин"],
+  ["fish:8703dcb8a7154e519def471193998e50", "Fish Audio", "Кейн ярость"],
+  ["fish:8d04f88162664524b70031f9db8b5838", "Fish Audio", "бог2"],
+  ["fish:932db81a2fb2468488e2fafcfd3dc6b2", "Fish Audio", "Мегатрон (G1)"],
+  ["fish:3bbb659fdeae4bf0bf450d590f553488", "Fish Audio", "padkradili"],
+  ["fish:c04487339e5743d5b471762602b57136", "Fish Audio", "Дилан"],
+  ["fish:390f658ed27f4a78afead675f6d7812a", "Fish Audio", "Тай"],
+  ["fish:8f896275ec0b4037a299fc9a60d7347e", "Fish Audio", "1"],
+  ["fish:8d8998f9eb514ed093d286f7dab5f5b6", "Fish Audio", "Ann"],
+  ["fish:e907ca2401fc479fb89a158301e4419b", "Fish Audio", "Венди"],
+  ["fish:b31e4807ac8e4f72b8de8026574b55ea", "Fish Audio", "hugo"],
+  ["fish:f640c53c664d464fafbb805b79fb7584", "Fish Audio", "temp_audio_992"],
+  ["fish:cfebce172b384173bf6f2f817e678864", "Fish Audio", "Охранник"],
+  ["fish:e3cee26f7ff54601930a0d38e62a73ba", "Fish Audio", "Голос 1"],
+  ["fish:88946b1c20434ad0988bb34beace78b6", "Fish Audio", "Рон Уизли"],
+  ["fish:0269a54acce748d9828a34b8f7205b0d", "Fish Audio", "Сливка Пудинг"],
+  ["fish:e2df8fbb3b4844e2b126b81e9b819596", "Fish Audio", "Заяц 3"],
+  ["fish:177b05ef380241f287c34927b0968a84", "Fish Audio", "аннет"],
+  ["fish:65e166eb4dec43299011803019864ee3", "Fish Audio", "Dexter Morgan"],
+  ["fish:b2addf4fc03540aaad871b7cafca99fa", "Fish Audio", "Выразительный Мужской Голос"],
+  ["fish:8204d7045aac4bc1a03bbe29abe8d0fe", "Fish Audio", "Весёлый Диктор"],
+  ["fish:41cba55948ba41dd91cb168c9bd609c5", "Fish Audio", "Нежный Мелодичный Голос"],
+  ["fish:9e0f6d31f2584985bd591e6c2b09d1a1", "Fish Audio", "Сидорович"],
+];
+const ALL_VOICES = VOICES.concat(FISH_VOICES);
+function voiceLabel(v) { const f = ALL_VOICES.find((x) => x[0] === v); return f ? (f[2] || f[0]) : v; }
 function userVoice() {
   return (SESSION && store.get("voice:" + SESSION.user)) || me().voice || (CFG.voice || {}).name || "Algieba";
 }
@@ -2438,18 +2536,19 @@ function openSettings() {
     b.onclick = () => { store.set("liveModel:" + SESSION.user, b.dataset.model); document.querySelectorAll("#live-seg button").forEach((x) => x.classList.toggle("on", x === b)); };
   });
   const vt = $("#voice-toggle"), vb = $("#voice-box");
-  const curDesc = (VOICES.find((x) => x[0] === cur) || [])[1] || "";
-  vt.innerHTML = `<span>🎙 ${esc(cur)}</span><span class="vdesc">${esc(curDesc)}</span><span class="vt-arrow">${vb.hidden ? "Выбрать ›" : "Свернуть ˄"}</span>`;
+  const curDesc = (ALL_VOICES.find((x) => x[0] === cur) || [])[1] || "";
+  vt.innerHTML = `<span>🎙 ${esc(voiceLabel(cur))}</span><span class="vdesc">${esc(curDesc)}</span><span class="vt-arrow">${vb.hidden ? "Выбрать ›" : "Свернуть ˄"}</span>`;
   vt.setAttribute("aria-expanded", String(!vb.hidden));
   vt.onclick = () => { vb.hidden = !vb.hidden; if (vb.hidden) stopPreview(); openSettings(); };
-  VOICES.forEach(([name, desc]) => {
+  ALL_VOICES.forEach(([name, desc, label]) => {
+    if (name === FISH_VOICES[0][0]) { const g = el("li", "voice-group"); g.textContent = "Голоса Fish Audio"; list.append(g); }
     const li = el("li", "voice" + (name === cur ? " on" : ""));
     const pick = el("button", "voice-pick");
-    pick.innerHTML = `<span class="vname">${esc(name)}</span><span class="vdesc">${esc(desc)}</span>${name === cur ? '<span class="vcheck">✓</span>' : ""}`;
-    pick.onclick = () => { store.set("voice:" + SESSION.user, name); openSettings(); toast("Голос выбран: " + name); };
+    pick.innerHTML = `<span class="vname">${esc(label || name)}</span><span class="vdesc">${esc(desc)}</span>${name === cur ? '<span class="vcheck">✓</span>' : ""}`;
+    pick.onclick = () => { store.set("voice:" + SESSION.user, name); openSettings(); toast("Голос выбран: " + (label || name)); };
     const play = el("button", "icon-btn voice-play");
     play.textContent = "▶";
-    play.setAttribute("aria-label", "Послушать голос " + name);
+    play.setAttribute("aria-label", "Послушать голос " + (label || name));
     play.onclick = async () => {
       const was = play.textContent;
       stopPreview();

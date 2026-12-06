@@ -433,6 +433,27 @@ async function geminiTTS(text, voiceIn, modelIn) {
   return { bytes, model: usedModel, backup: usedModel !== first };
 }
 
+// Голоса Fish Audio (id вида fish:<32 hex>). Бесплатная модель s3-pro-free, ключ FISH_API_KEY.
+// Любая ошибка: вызывающий молча читает голосом Gemini.
+const isFishVoice = (v) => /^fish:[0-9a-f]{32}$/.test(v || "");
+async function fishTTS(text, voice) {
+  const key = env("FISH_API_KEY").trim();
+  if (!key) return { error: "FISH_API_KEY не задан", status: 501 };
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 55000);
+  try {
+    const r = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST", signal: ctl.signal,
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json", "model": env("FISH_MODEL", "s3-pro-free") },
+      body: JSON.stringify({ text, reference_id: voice.slice(5), format: "wav", sample_rate: 24000, normalize: true }),
+    });
+    if (!r.ok) { const t = (await r.text()).slice(0, 300); console.log("Fish TTS error", r.status, t); return { error: "Fish Audio: " + r.status + " " + t, status: r.status }; }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length < 1000) return { error: "Fish Audio вернул пустой звук", status: 502 };
+    return { bytes, model: "fish-" + env("FISH_MODEL", "s3-pro-free") };
+  } catch (e) { return { error: "Fish Audio не ответил: " + String(e), status: 504 }; }
+  finally { clearTimeout(timer); }
+}
+
 // Чтение вслух в диалогах: Google Cloud Text-to-Speech (Chirp 3 HD, 1 млн знаков в месяц бесплатно).
 // Голос меняется переменной TTS_DIALOG_VOICE (без кода языка), ключ GOOGLE_TTS_API_KEY, иначе ключ Gemini.
 // Ролики сюда не идут. Любая ошибка: вызывающий молча уходит на Gemini TTS.
@@ -960,6 +981,12 @@ export async function handler(req, info) {
   }
   // готовый образец голоса отдаём без пароля — генерировать новые может только вошедший пользователь
   // проверка озвучки диалогов: открыть в браузере, ответ показывает, работает ли Cloud TTS и почему нет
+  // проверка голосов Fish Audio: /fish-check показывает, работает ли ключ и бесплатная модель
+  if (req.method === "GET" && url.pathname === "/fish-check") {
+    const v = isFishVoice(url.searchParams.get("voice")) ? url.searchParams.get("voice") : "fish:88b5c796d3cc4f169fae6d6527357c3b";
+    const r = await fishTTS("Проверка голоса.", v);
+    return json(r.error ? { ok: false, status: r.status, message: String(r.error).slice(0, 300) } : { ok: true, model: r.model, audioBytes: r.bytes.length }, 200, { ...cors(req.headers.get("Origin") || ""), "Cache-Control": "no-store" });
+  }
   if (req.method === "GET" && url.pathname === "/tts-check") {
     const r = await cloudTTS("Проверка", url.searchParams.get("lang") === "en" ? "en" : "ru", null).catch((e) => ({ error: String(e), reason: "EXCEPTION" }));
     return json(r.error ? { ok: false, googleStatus: r.status || 0, reason: r.reason || "ERROR", message: String(r.error).slice(0, 300), keyVar: r.keyVar || "", voice: r.voice || "" }
@@ -968,7 +995,7 @@ export async function handler(req, info) {
   if (req.method === "GET" && url.pathname === "/sample") {
     const voice = url.searchParams.get("voice") || "";
     const en = url.searchParams.get("lang") === "en";
-    const bytes = /^[A-Za-z]{3,20}$/.test(voice) ? await sampleGet(en ? voice + "@en" : voice) : null;
+    const bytes = /^[A-Za-z]{3,20}$/.test(voice) || isFishVoice(voice) ? await sampleGet(en ? voice + "@en" : voice) : null;
     if (!bytes) return json({ error: "Образца пока нет" }, 404, h);
     return new Response(bytes, { status: 200, headers: { ...h, "Content-Type": "audio/wav", "Cache-Control": "public, max-age=31536000" } });
   }
@@ -1673,6 +1700,16 @@ export async function handler(req, info) {
     // бесплатные после пробного: диалоги сначала через Cloud TTS (бесплатный лимит Google, в дневной лимит знаков не идёт),
     // при ошибке как раньше через Gemini; остальные и ролики только через Gemini, как до v140
     let res = null, path = "gemini", fb = "";
+    // выбран голос Fish Audio: озвучка бесплатная, поэтому без дневного лимита знаков; при сбое читает Gemini
+    if (isFishVoice(body.voice)) {
+      if (P && !P.ttsDialog && body.purpose !== "video") return json({ error: "Чтение вслух живым голосом есть на тарифе «Семья»", code: "tts_plan" }, 402, h);
+      res = await fishTTS(text, body.voice);
+      if (res.error) { fb = "FISH_" + (res.status || "ERROR"); res = await geminiTTS(text, null, ttsModel); if (!res.error) res.backup = true; }
+      else path = "fish";
+      const th = { "X-TTS-Path": path, ...(fb ? { "X-TTS-Fallback": fb } : {}) };
+      if (res.error) return json(res, res.status, { ...h, ...th });
+      return new Response(res.bytes, { status: 200, headers: { ...h, "Content-Type": "audio/wav", "Cache-Control": "no-store", ...th, "X-TTS-Model": (res.backup ? "backup:" : "") + (res.model || "") } });
+    }
     if (body.purpose !== "video" && freeAfterTrial(plan)) {
       res = await cloudTTS(text, user.acct ? user.acct.lang : body.lang, body.picked ? body.voice : null).catch((e) => ({ error: String(e), reason: "EXCEPTION" }));
       if (res.error) { fb = res.reason || "ERROR"; res = null; } else path = "cloud";
@@ -1694,12 +1731,12 @@ export async function handler(req, info) {
 
   // Образец голоса: генерируется один раз и хранится на сервере для всех
   if (url.pathname === "/sample") {
-    const voice = /^[A-Za-z]{3,20}$/.test(body.voice || "") ? body.voice : null;
+    const voice = /^[A-Za-z]{3,20}$/.test(body.voice || "") || isFishVoice(body.voice) ? body.voice : null;
     if (!voice) return json({ error: "Не указан голос" }, 400, h);
     const en = body.lang === "en", skey = en ? voice + "@en" : voice;
     let bytes = await sampleGet(skey);
     if (!bytes) {
-      const res = await geminiTTS(en ? SAMPLE_TEXT_EN : SAMPLE_TEXT, voice);
+      const res = isFishVoice(voice) ? await fishTTS(en ? SAMPLE_TEXT_EN : SAMPLE_TEXT, voice) : await geminiTTS(en ? SAMPLE_TEXT_EN : SAMPLE_TEXT, voice);
       if (res.error) return json(res, res.status, h);
       bytes = res.bytes;
       await samplePut(skey, bytes);
