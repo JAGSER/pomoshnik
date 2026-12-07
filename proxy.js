@@ -919,6 +919,31 @@ async function geminiAnalyze(bytes, mime, prompt) {
   return { error: last };
 }
 
+// Gemini Omni: правка ролика по заданию. Модели по очереди (переменная OMNI_MODEL первой).
+async function omniEdit(bytes, mime, prompt, ar, kv, id) {
+  const gkey = env("GEMINI_KEY");
+  let bin = ""; for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  const data = btoa(bin);
+  const task = prompt + "\nKeep the people, faces, lip movements, timing and camera motion exactly as in the source. No text, captions, logos or watermarks.";
+  let last = "";
+  for (const model of [...new Set([env("OMNI_MODEL", "gemini-omni-1.2-flash"), "gemini-omni-1.2-flash-preview", "gemini-omni-1.1-flash", "gemini-omni-flash-preview"])]) {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", { method: "POST",
+      headers: { "x-goog-api-key": gkey, "content-type": "application/json" },
+      body: JSON.stringify({ model, input: [{ type: "video", mime_type: mime, data }, { type: "text", text: task }],
+        response_format: { type: "video", aspect_ratio: ar, resolution: "720p" }, store: false, background: false, stream: false }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { last = model + ": " + (d.error?.message || r.status); console.log("omni", last); if (r.status === 404 || r.status === 400) continue; if (r.status === 429) return { error: "Gemini занят, попробуйте позже" }; continue; }
+    let vid = null; const walk = (x) => { if (!x || vid) return; if (Array.isArray(x)) return x.forEach(walk); if (typeof x === "object") { if (x.type === "video" && (x.data || x.uri)) { vid = x; return; } Object.values(x).forEach(walk); } };
+    walk(d.steps || d.outputs || d);
+    if (!vid) { last = model + ": ответ без видео"; continue; }
+    if (vid.uri) return { uri: vid.uri, mime: vid.mime_type || "video/mp4", model };
+    const raw = Uint8Array.from(atob(vid.data), (c) => c.charCodeAt(0)), PART = 60000, n = Math.ceil(raw.length / PART);
+    for (let i = 0; i < n; i++) await kv.set(["ofile", id, i], raw.subarray(i * PART, (i + 1) * PART), JOB_TTL);
+    return { parts: n, mime: vid.mime_type || "video/mp4", model, bytes: raw.length };
+  }
+  return { error: last || "Omni не ответил" };
+}
+
 export async function handler(req, info) {
   try { if (new URL(req.url).pathname.startsWith("/pa/")) return await paHandler(req, { geminiTTS }); } catch (e) { console.log("pa error", String(e)); }
   const ip = info?.remoteAddr?.hostname || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "anon";
@@ -1181,6 +1206,48 @@ export async function handler(req, info) {
     }
     const out = await call();
     return json(out, out.error ? 502 : 200, h);
+  }
+  // Video: стилизация одной сцены через Gemini Omni (видео до 10 с). Тело — сам ролик сцены, задание в X-Meta.
+  // Звук Omni приложение не использует: остаётся оригинальный. Готовый ролик забирается через /montage-omni-file.
+  if (req.method === "POST" && url.pathname === "/montage-omni") {
+    if (origin !== "https://video.duetplay.app") return json({ error: "Нет доступа" }, 403, h);
+    let meta = {}; try { meta = JSON.parse(decodeURIComponent(req.headers.get("X-Meta") || "{}")); } catch (_) {}
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (!bytes.length || bytes.length > 30_000_000) return json({ error: "Сцена должна быть до 30 МБ" }, 413, h);
+    const prompt = String(meta.prompt || "").slice(0, 2000); if (!prompt) return json({ error: "Нет задания" }, 400, h);
+    const gkey = env("GEMINI_KEY"); if (!gkey) return json({ error: "Нет ключа Gemini" }, 500, h);
+    const kv = await kvOpen(); if (!kv) return json({ error: "Хранилище недоступно" }, 500, h);
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    await kv.set(["ojob", id], { done: false, t: Date.now() }, JOB_TTL);
+    const ping = setInterval(() => { fetch(url.origin + "/").catch(() => {}); }, 20000);
+    omniEdit(bytes, String(meta.mime || "video/mp4"), prompt, meta.ar === "16:9" ? "16:9" : "9:16", kv, id)
+      .catch((e) => ({ error: String(e?.message || e) }))
+      .then((out) => kv.set(["ojob", id], { done: true, t: Date.now(), ...out }, JOB_TTL))
+      .finally(() => clearInterval(ping));
+    return json({ job: id }, 200, h);
+  }
+  if (req.method === "GET" && url.pathname === "/montage-omni-job") {
+    const kv = await kvOpen(), id = url.searchParams.get("id") || "";
+    const r = kv && /^[a-f0-9]{16}$/.test(id) && (await kv.get(["ojob", id])).value;
+    if (!r) return json({ error: "Задание не найдено" }, 404, h);
+    const { uri: _u, ...out } = r;
+    return json(out, 200, h);
+  }
+  if (req.method === "GET" && url.pathname === "/montage-omni-file") {
+    const kv = await kvOpen(), id = url.searchParams.get("id") || "";
+    const r = kv && /^[a-f0-9]{16}$/.test(id) && (await kv.get(["ojob", id])).value;
+    if (!r || !r.done || r.error) return json({ error: "Ролик не готов" }, 404, h);
+    if (r.parts) {
+      const chunks = []; for (let i = 0; i < r.parts; i += 10) { const got = await kv.getMany(Array.from({ length: Math.min(10, r.parts - i) }, (_, n) => ["ofile", id, i + n])); for (const g of got) chunks.push(g.value); }
+      const all = new Uint8Array(chunks.reduce((a, c) => a + (c ? c.length : 0), 0)); let o = 0; for (const c of chunks) if (c) { all.set(c, o); o += c.length; }
+      return new Response(all, { status: 200, headers: { ...h, "Content-Type": r.mime || "video/mp4" } });
+    }
+    const gkey = env("GEMINI_KEY"), u = String(r.uri || "");
+    const name = (u.match(/files\/[A-Za-z0-9_-]+/) || [])[0];
+    if (!name) return json({ error: "Нет файла" }, 404, h);
+    const fr = await fetch(`https://generativelanguage.googleapis.com/v1beta/${name}:download?alt=media`, { headers: { "x-goog-api-key": gkey } });
+    if (!fr.ok) return json({ error: "Google: " + fr.status }, 502, h);
+    return new Response(fr.body, { status: 200, headers: { ...h, "Content-Type": "video/mp4" } });
   }
   if (req.method === "GET" && url.pathname === "/montage-job") {
     const kv = await kvOpen(), id = url.searchParams.get("id") || "";
