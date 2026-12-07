@@ -932,7 +932,7 @@ async function omniEdit(bytes, mime, prompt, ar, kv, id) {
       body: JSON.stringify({ model, input: [{ type: "video", mime_type: mime, data }, { type: "text", text: task }],
         response_format: { type: "video", aspect_ratio: ar, resolution: "720p" }, store: false, background: false, stream: false }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { last = model + ": " + (d.error?.message || r.status); console.log("omni", last); if (r.status === 404 || r.status === 400) continue; if (r.status === 429) return { error: "Gemini занят, попробуйте позже" }; continue; }
+    if (!r.ok) { const m = model + ": " + (d.error?.message || r.status); last = last ? last + " | " + m : m; console.log("omni", m); if (r.status === 429) return { error: "Gemini занят, попробуйте позже" }; continue; }
     let vid = null; const walk = (x) => { if (!x || vid) return; if (Array.isArray(x)) return x.forEach(walk); if (typeof x === "object") { if (x.type === "video" && (x.data || x.uri)) { vid = x; return; } Object.values(x).forEach(walk); } };
     walk(d.steps || d.outputs || d);
     if (!vid) { last = model + ": ответ без видео"; continue; }
@@ -1225,6 +1225,10 @@ export async function handler(req, info) {
       .then((out) => kv.set(["ojob", id], { done: true, t: Date.now(), ...out }, JOB_TTL))
       .finally(() => clearInterval(ping));
     return json({ job: id }, 200, h);
+  }
+  if (req.method === "GET" && url.pathname === "/montage-where") {
+    const tr = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text()).catch(() => "");
+    return json({ region: env("DENO_REGION", ""), loc: (tr.match(/loc=(\w+)/) || [])[1] || "", colo: (tr.match(/colo=(\w+)/) || [])[1] || "" }, 200, h);
   }
   if (req.method === "GET" && url.pathname === "/montage-omni-job") {
     const kv = await kvOpen(), id = url.searchParams.get("id") || "";
