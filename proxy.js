@@ -919,6 +919,8 @@ async function geminiAnalyze(bytes, mime, prompt) {
   return { error: last };
 }
 
+// Omni идёт через пересылку Cloudflare в регионе США: из Нидерландов (где стоит этот сервер) Google не даёт править загруженное видео.
+const OMNI_BASE = env("OMNI_BASE", "https://gemini-relay.j-a-g.workers.dev");
 // Gemini Omni: правка ролика по заданию. Модели по очереди (переменная OMNI_MODEL первой).
 async function omniEdit(bytes, mime, prompt, ar, kv, id) {
   const gkey = env("GEMINI_KEY");
@@ -927,7 +929,7 @@ async function omniEdit(bytes, mime, prompt, ar, kv, id) {
   const task = prompt + "\nKeep the people, faces, lip movements, timing and camera motion exactly as in the source. No text, captions, logos or watermarks.";
   let last = "";
   for (const model of [...new Set([env("OMNI_MODEL", "gemini-omni-1.2-flash"), "gemini-omni-1.2-flash-preview", "gemini-omni-1.1-flash", "gemini-omni-flash-preview"])]) {
-    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", { method: "POST",
+    const r = await fetch(OMNI_BASE + "/v1beta/interactions", { method: "POST",
       headers: { "x-goog-api-key": gkey, "content-type": "application/json" },
       body: JSON.stringify({ model, input: [{ type: "video", mime_type: mime, data }, { type: "text", text: task }],
         response_format: { type: "video", aspect_ratio: ar, resolution: "720p" }, store: false, background: false, stream: false }) });
@@ -1228,7 +1230,8 @@ export async function handler(req, info) {
   }
   if (req.method === "GET" && url.pathname === "/montage-where") {
     const tr = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text()).catch(() => "");
-    return json({ region: env("DENO_REGION", ""), loc: (tr.match(/loc=(\w+)/) || [])[1] || "", colo: (tr.match(/colo=(\w+)/) || [])[1] || "" }, 200, h);
+    const rt = await fetch(OMNI_BASE + "/where").then((r) => r.text()).catch(() => "");
+    return json({ relay: { loc: (rt.match(/loc=(\w+)/) || [])[1] || "", colo: (rt.match(/colo=(\w+)/) || [])[1] || "" }, region: env("DENO_REGION", ""), loc: (tr.match(/loc=(\w+)/) || [])[1] || "", colo: (tr.match(/colo=(\w+)/) || [])[1] || "" }, 200, h);
   }
   if (req.method === "GET" && url.pathname === "/montage-omni-job") {
     const kv = await kvOpen(), id = url.searchParams.get("id") || "";
@@ -1249,7 +1252,7 @@ export async function handler(req, info) {
     const gkey = env("GEMINI_KEY"), u = String(r.uri || "");
     const name = (u.match(/files\/[A-Za-z0-9_-]+/) || [])[0];
     if (!name) return json({ error: "Нет файла" }, 404, h);
-    const fr = await fetch(`https://generativelanguage.googleapis.com/v1beta/${name}:download?alt=media`, { headers: { "x-goog-api-key": gkey } });
+    const fr = await fetch(`${OMNI_BASE}/v1beta/${name}:download?alt=media`, { headers: { "x-goog-api-key": gkey } });
     if (!fr.ok) return json({ error: "Google: " + fr.status }, 502, h);
     return new Response(fr.body, { status: 200, headers: { ...h, "Content-Type": "video/mp4" } });
   }
