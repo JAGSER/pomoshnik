@@ -948,6 +948,8 @@ async function omniEdit(bytes, mime, prompt, ar, kv, id) {
 
 export async function handler(req, info) {
   try { if (new URL(req.url).pathname.startsWith("/pa/")) return await paHandler(req, { geminiTTS }); } catch (e) { console.log("pa error", String(e)); }
+  // фото-сервис photo.duetplay.app: отдельный модуль photo.js, всё под /photo/
+  if (new URL(req.url).pathname.startsWith("/photo/")) { try { return await (await import("./photo.js")).photoHandler(req, info); } catch (e) { console.log("photo error", String(e)); return new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "content-type": "application/json", "access-control-allow-origin": "*" } }); } }
   const ip = info?.remoteAddr?.hostname || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "anon";
   const origin = req.headers.get("Origin") || "";
   const h = cors(origin);
