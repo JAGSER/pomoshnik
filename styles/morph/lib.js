@@ -48,8 +48,16 @@ const MORPH = (() => {
 
   // ---------- цвет ----------
   const CC = new Map();
+  // цвет словом (red, красный…) или числом 0xRRGGBB тоже работает; непонятный цвет = серый
+  const CN = { red: 'red', 'красный': 'red', orange: 'orange', 'оранжевый': 'orange', yellow: 'yellow', 'жёлтый': 'yellow', 'желтый': 'yellow', green: 'green', 'зелёный': 'green', 'зеленый': 'green',
+    blue: 'blue', 'синий': 'blue', 'голубой': 'sky', sky: 'sky', navy: 'navy', purple: 'purple', 'фиолетовый': 'purple', pink: 'pink', 'розовый': 'pink', brown: 'brown', 'коричневый': 'brown',
+    grey: 'grey', gray: 'grey', 'серый': 'grey', ginger: 'ginger', 'рыжий': 'ginger', teal: 'teal', beige: 'beige', white: '#FFFFFF', 'белый': '#FFFFFF', black: '#0D0D0E', 'чёрный': '#0D0D0E', 'черный': '#0D0D0E' };
   function c3(c) {
-    if (Array.isArray(c)) return c; let v = CC.get(c); if (v) return v;
+    if (Array.isArray(c)) return c;
+    if (typeof c === 'number' && isFinite(c)) c = '#' + ((c >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+    if (typeof c !== 'string' || !c) c = '#9A9A96';
+    let v = CC.get(c); if (v) return v;
+    if (c[0] !== '#' && !/\d/.test(c)) { const k = CN[c.toLowerCase()] || c.toLowerCase(), hx = k[0] === '#' ? k : (typeof C !== 'undefined' && C[k]) || '#9A9A96'; v = c3(hx); CC.set(c, v); return v; }
     if (c[0] === '#') { let h = c.slice(1); if (h.length === 3) h = h.replace(/./g, '$&$&'); const n = parseInt(h.slice(0, 6), 16); v = [n >> 16 & 255, n >> 8 & 255, n & 255]; CC.set(c, v); }
     else { const m = c.match(/[\d.]+/g) || [0, 0, 0]; v = [+m[0], +m[1], +m[2]]; }
     return v;
@@ -101,6 +109,7 @@ const MORPH = (() => {
     g.globalAlpha = 1;
   }
   function cam(g, t, hits, fn, o = {}) { // толчок и оседание на каждом морфе (hits по возрастанию) + дыхание
+    if (typeof hits === 'function') { o = fn || {}; fn = hits; hits = []; } if (!Array.isArray(hits)) hits = []; if (typeof fn !== 'function') return 1;
     let last = -1e9, next = 1e9; for (const h of hits) { if (h <= t) last = h; else { next = h; break; } }
     const kick = bump(t - last, o.kw ?? .16), p = last > -1e8 && next < 1e8 ? pr(t, last, next) : 0;
     const z = 1 + (o.kick ?? .016) * kick + (o.push ?? .01) * Math.sin(PI * p) + .004 * Math.sin(t * .8);
@@ -147,6 +156,7 @@ const MORPH = (() => {
     g.restore();
   }
   function blurred(g, b, x, y, w, h, fn) { // рисует fn(g) с расфокусом b px в области (x,y,w,h) текущих координат
+    if (typeof fn !== 'function') return; if (!(b > 0) || !isFinite(x + y + w + h)) { fn(g); return; }
     if (b < .7 || w < 2 || h < 2 || NEST) { fn(g); return; }
     const S = TX.bl, sg = TX.blg, pad = b * 2 + 4;
     let f = cl(1.25 / b, .03, .5); f = Math.pow(1.6, Math.round(Math.log(f) / Math.log(1.6))); f = Math.min(f, (S.width - 4) / (w + 2 * pad), (S.height - 4) / (h + 2 * pad));
@@ -163,6 +173,7 @@ const MORPH = (() => {
       dy: (1 - a) * (o.rise ?? 18) - b * (o.lift ?? 10), i, q, on: i > 0 && q < 1 };
   }
   function reveal(g, p, x, y, w, h, fn) { // применяет pres(): прозрачность, масштаб от центра области, сдвиг, расфокус
+    if (typeof fn !== 'function') return; if (!p || typeof p !== 'object') p = { a: 1, b: 0, s: 1, dy: 0 };
     if (p.a <= .004) return;
     g.save(); g.globalAlpha *= p.a; const cx = x + w / 2, cy = y + h / 2;
     g.translate(cx, cy + p.dy); g.scale(p.s, p.s); g.translate(-cx, -cy);
@@ -173,9 +184,11 @@ const MORPH = (() => {
   const TRK = ['cx', 'cy', 'w', 'h', 'rf', 'rot', 'split', 'elev', 'float'];
   const TSP = { cx: [150, 24], cy: [150, 24], w: [190, 19], h: [165, 18], rf: [210, 28], rot: [120, 14], split: [170, 24], elev: [140, 24], float: [60, 16] };
   function timeline(list, o = {}) { // list: [[t, {x, y (центр), w, h, r|'pill', fill, split, splitCol, rot, elev, float, draw, delay, din, dout}], …]
+    if (!Array.isArray(list)) list = []; list = list.filter(q => Array.isArray(q) && typeof q[0] === 'number'); if (!list.length) list = [[0, {}]];
     const S = []; let prev = { x: W / 2, y: 1150, w: 600, h: 180, r: 'pill', fill: P.ink, split: 0, splitCol: P.white, rot: 0, elev: 1 };
     list.forEach(([t, st]) => {
-      const s = Object.assign({}, prev, { draw: null, delay: .2, din: .28, dout: .19, blur: 16, float: 0 }, st, { t, i: S.length });
+      const s = Object.assign({}, prev, { draw: null, delay: .2, din: .28, dout: .19, blur: 16, float: 0 }, st && typeof st === 'object' ? st : {}, { t, i: S.length });
+      if (typeof s.draw !== 'function') s.draw = null;
       s.cx = s.x; s.cy = s.y; s.rf = s.r === 'pill' ? 1 : cl(s.r / (Math.min(s.w, s.h) / 2)); S.push(s); prev = s;
     });
     const sp = Object.assign({}, TSP, o.springs || {}), keys = {}; TRK.forEach(n => keys[n] = S.map(s => [s.t, s[n]]));
@@ -192,6 +205,7 @@ const MORPH = (() => {
     return { S, at, idx, times: S.map(s => s.t) };
   }
   function hero(g, tl, t, o = {}) { // рисует форму: тени, тело, капсульная половина, блик, содержимое (уходящее + текущее)
+    if (!tl || typeof tl.at !== 'function') return null; if (typeof t !== 'number') t = T;
     const b = tl.at(t), pz = o.press || 0, sc = (o.scale ?? 1) * (1 - .05 * pz);
     const w = b.w * sc, h = b.h * sc, r = b.r * sc, x = b.cx - w / 2, y = b.cy - h / 2, e = b.elev * (1 - .4 * cl(pz));
     const B = { x, y, w, h, r, cx: b.cx, cy: b.cy, rot: b.rot, i: b.i, lt: b.lt, dark: b.dark, fill: b.fill };
@@ -215,6 +229,15 @@ const MORPH = (() => {
       if (p.a > .004) reveal(g, p, x, y, w, h, gg => s.draw(gg, B, t - s.t, p));
     }
     g.restore(); g.restore(); return B;
+  }
+
+  // ---------- окно-сцена: иллюстрация в своих координатах 960×960 внутри формы, с камерой ----------
+  function view(g, B, fn, o = {}) { // B: коробка формы (из draw состояния); fn(g) рисует в поле o.w×o.h (960×960); o.z зум, o.fx/o.fy точка, которая стоит в центре окна
+    if (!B || typeof fn !== 'function') return; const VW = o.w ?? 960, VH = o.h ?? 960, s = B.w / VW, z = o.z ?? 1;
+    const fx = o.fx ?? VW / 2, fy = o.fy ?? VH / 2;
+    g.save(); g.translate(B.cx, B.cy); g.scale(s * z, s * z); g.translate(-fx, -fy);
+    if (o.bg) { g.fillStyle = o.bg; g.fillRect(fx - VW / z, fy - VH / z, 2 * VW / z, 2 * VH / z); }
+    fn(g); g.restore();
   }
 
   // ---------- курсор ----------
@@ -255,6 +278,7 @@ const MORPH = (() => {
   const typed = (s, lt, t0 = 0, cps = 14) => s.slice(0, Math.max(0, Math.floor((lt - t0) * cps)));
   function caret(g, x, y, h, t, col) { if (Math.floor(t * 2.2) % 2) return; g.fillStyle = col || P.ink; g.fillRect(x, y - h / 2, 4, h); }
   function roll(g, x, y, size, v, fmt = n => String(n), o = {}) { // барабан: v дробное — разряды fmt(n) перекатываются в fmt(n+1)
+    if (typeof fmt !== 'function') { if (fmt && typeof fmt === 'object') o = fmt; fmt = n => String(n); } v = +v || 0;
     const n = Math.floor(v + 1e-6), fr = cl(v - n), s0 = fmt(n), s1 = fmt(n + 1), f = font(size, o.w ?? 600, o.kind || 'ui');
     const isD = ch => (ch >= '0' && ch <= '9') || ch === ' ', cw = Math.max(tw(g, '0', f), tw(g, '8', f)) * (o.cell ?? 1);
     const ws = [...s0].map(ch => isD(ch) ? cw : tw(g, ch, f)), total = ws.reduce((a, b) => a + b, 0);
@@ -321,13 +345,14 @@ const MORPH = (() => {
     g.restore();
   }
   function grad(g, x, y, w, h, seed = 0) { // seed — номер градиента или цвет ('#…'): тогда градиент оттенков этого цвета
+    x = +x || 0; y = +y || 0; w = +w || 1; h = +h || 1; if (typeof seed === 'number' ? !isFinite(seed) : typeof seed !== 'string') seed = 0; else if (typeof seed === 'number') seed = Math.round(seed);
     const c = typeof seed === 'string' ? [mix(seed, '#fff', .3), seed, mix(seed, '#000', .18)] : GR[((seed % GR.length) + GR.length) % GR.length], gr = g.createLinearGradient(x, y, x + w, y + h); gr.addColorStop(0, c[0]); gr.addColorStop(.55, c[1]); gr.addColorStop(1, c[2]); return gr; }
   function tile(g, x, y, s, r, seed = 0, glyph, o = {}) { // плитка-обложка с единственным цветом стиля (градиент) и белым значком
-    r = r ?? s * .26; g.fillStyle = grad(g, x, y, s, s, seed); rr(g, x, y, s, s, r); g.fill();
+    x = +x || 0; y = +y || 0; s = +s || 120; r = r == null || !isFinite(r) ? s * .26 : +r; g.fillStyle = grad(g, x, y, s, s, seed); rr(g, x, y, s, s, r); g.fill();
     const hl = g.createRadialGradient(x + s * .3, y + s * .22, 0, x + s * .3, y + s * .22, s * .75); hl.addColorStop(0, 'rgba(255,255,255,.32)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = hl; g.fill(); if (glyph) icon(g, glyph, x + s / 2, y + s / 2, s * (o.gs ?? .56), o.col || P.white, o);
   }
-  function avatar(g, cx, cy, r, seed = 0, glyph, o = {}) { g.fillStyle = grad(g, cx - r, cy - r, 2 * r, 2 * r, seed); g.beginPath(); g.arc(cx, cy, r, 0, PI2); g.fill(); if (glyph) icon(g, glyph, cx, cy, r * (o.gs ?? 1.1), o.col || P.white, o); }
+  function avatar(g, cx, cy, r, seed = 0, glyph, o = {}) { cx = +cx || 0; cy = +cy || 0; r = +r || 60; g.fillStyle = grad(g, cx - r, cy - r, 2 * r, 2 * r, seed); g.beginPath(); g.arc(cx, cy, r, 0, PI2); g.fill(); if (glyph) icon(g, glyph, cx, cy, r * (o.gs ?? 1.1), o.col || P.white, o); }
 
   // ---------- элементы интерфейса ----------
   function card(g, x, y, w, h, o = {}) { // вторичная карточка/пилюля с мягкой тенью (r по умолчанию — пилюля)
@@ -358,7 +383,7 @@ const MORPH = (() => {
     else if (o.chev !== false) icon(g, 'chev', x + w - 52, y + h / 2, 34, mix(P.mute2, P.white, sel));
   }
   function seg(g, x, y, w, h, items, o = {}) { // сегменты (вкладки): подсветка-пилюля между lead и trail (дробные индексы), o.on 0…1
-    const n = items.length, sw = w / n, pad = o.pad ?? 9, lead = o.lead ?? o.sel ?? 0, trail = o.trail ?? lead, on = o.on ?? 1, a = Math.min(lead, trail), b = Math.max(lead, trail);
+    if (!Array.isArray(items) || !items.length) items = ['']; const n = items.length, sw = w / n, pad = o.pad ?? 9, lead = o.lead ?? o.sel ?? 0, trail = o.trail ?? lead, on = o.on ?? 1, a = Math.min(lead, trail), b = Math.max(lead, trail);
     if (o.bg) { g.fillStyle = o.bg; rr(g, x, y, w, h, h / 2); g.fill(); }
     if (on > .003) { const hw = (b - a) * sw + sw - 2 * pad, hh = h - 2 * pad, k = lerp(.7, 1, eo(on)); g.save(); g.globalAlpha *= cl(on * 1.5); g.fillStyle = o.hfill || P.ink;
       rr(g, x + a * sw + pad + hw * (1 - k) / 2, y + pad + hh * (1 - k) / 2, hw * k, hh * k, hh * k / 2); g.fill(); g.restore(); }
@@ -401,6 +426,7 @@ const MORPH = (() => {
     return L;
   }
   function chart(g, x, y, w, h, vals, p = 1, o = {}) { // линия с заливкой, прорисованная на долю p; вернёт pt(i) → [x, y]
+    if (!Array.isArray(vals) || vals.length < 2) vals = [0, 1]; x = +x || 0; y = +y || 0; w = +w || 600; h = +h || 300;
     const n = vals.length, mn = o.min ?? Math.min(...vals), mx = o.max ?? Math.max(...vals), col = o.col || P.ink;
     const pt = i => [x + i / (n - 1) * w, y + h - (vals[i] - mn) / (mx - mn || 1) * h];
     const path = () => { g.beginPath(); let [px, py] = pt(0); g.moveTo(px, py); for (let i = 1; i < n; i++) { const [qx, qy] = pt(i), m = (px + qx) / 2; g.bezierCurveTo(m, py, m, qy, qx, qy); px = qx; py = qy; } };
@@ -427,6 +453,7 @@ const MORPH = (() => {
     if (o.caret !== false) caret(g, tx + ww + 6, y + h / 2, size * 1.1, T, o.col || P.ink);
   }
   function notice(g, B, o = {}) { // раскладка уведомления внутри коробки B: плитка, приложение, время, заголовок, текст
+    if (!B || typeof B !== 'object') B = { x: 70, y: 900, w: 940, h: 290 };
     const pad = o.pad ?? 40, ts = o.ts ?? 104, tx = B.x + pad + ts + 30, mw = B.x + B.w - pad - tx;
     tile(g, B.x + pad, B.y + pad, ts, ts * .27, o.seed ?? 0, o.glyph, { rot: o.grot });
     text(g, o.app || '', tx, B.y + pad + 22, 34, { w: 600, col: P.mute, max: mw - 150 }); if (o.when) text(g, o.when, B.x + B.w - pad, B.y + pad + 22, 34, { w: 500, col: P.mute, al: 'right' });
@@ -437,6 +464,7 @@ const MORPH = (() => {
   // ---------- подписи: по словам, ключевое слово в чёрной пилюле ----------
   const HL = new Map();
   function headLayout(g, head, size, maxW, maxLines = 2, wt = 700) {
+    head = head == null ? '' : String(head); size = +size || 104; maxW = +maxW || 940;
     const key = head + '|' + size + '|' + maxW + '|' + maxLines + '|' + wt; let L = HL.get(key); if (L) return L;
     const src = head.split(/\s+/).filter(Boolean).map(s => ({ key: s[0] === '*', s: s.replace(/^\*/, '').replace(/_/g, ' ') }));
     let sz = size, lines, gap;
@@ -453,6 +481,7 @@ const MORPH = (() => {
     L = { size: sz, lines, toks: lines.flatMap(l => l.toks), f: font(sz, wt) }; HL.set(key, L); return L;
   }
   function caption(g, t, c, o = {}) { // c = [tIn, tOut, kicker, head, {at: [время каждого слова], size, y, x, al, maxW, lines}]
+    if (!Array.isArray(c)) return null;
     const tIn = c[0], tOut = c[1], kick = c[2], head = c[3], oc = c[4] || {};
     if (t < tIn - .01 || t > tOut + .6) return null;
     const x = oc.x ?? o.x ?? W / 2, al = oc.al ?? o.al ?? 'center', y = oc.y ?? o.y ?? 300, ks = o.ks ?? 44;
@@ -482,7 +511,7 @@ const MORPH = (() => {
     }
     return { y0, bottom: y0 + (L.lines.length - 1) * lh + sz * .6, size: sz, lines: L.lines.length };
   }
-  function captions(g, t, list, o = {}) { list.forEach(c => caption(g, t, c, o)); }
+  function captions(g, t, list, o = {}) { if (Array.isArray(list)) list.forEach(c => Array.isArray(c) && caption(g, t, c, o)); }
 
   // ---------- статус-плашка сверху ----------
   function hud(g, t, o = {}) { // o: {t0, t1, y, icon, a (угол стрелки), text (моно), label, steps, step (дробный), done 0…1}
@@ -566,6 +595,7 @@ const MORPH = (() => {
     g.restore();
   }
   function people(g, x, y, h, list, o = {}) { // ряд людей без слияния: list — массив опций person (+ {h, dx}); o.gap доля h, o.edge цвет контура (фон)
+    if (typeof list === 'number') list = Array.from({ length: Math.max(1, Math.min(12, Math.round(list))) }, () => ({})); if (!Array.isArray(list)) list = [{}];
     const gap = (o.gap ?? .42) * h, n = list.length, x0 = x - gap * (n - 1) / 2;
     list.forEach((q, i) => person(g, x0 + i * gap + (q.dx || 0), y, q.h ?? h, Object.assign({ edge: o.edge ?? P.white, ph: i * 1.3 }, q)));
   }
@@ -667,7 +697,7 @@ const MORPH = (() => {
   }
   function dog(g, x, y, s, o = {}) { // собака: col pose ('stand' | 'sit' | 'sleep') dir (s — длина тела)
     const t = o.t ?? T, dir = o.dir || 1, col = o.col || C.ginger, dk = mix(col, P.ink, .25), u = s / 100, p = o.pose || 'stand';
-    g.save(); g.translate(x, y); ground(g, 0, 0, s * 1.1); g.scale(dir * u, u); g.fillStyle = col; g.strokeStyle = col; g.lineCap = 'round';
+    g.save(); g.translate(x, y); if (o.shadow !== false) ground(g, 0, 0, s * 1.1); g.scale(dir * u, u); g.fillStyle = col; g.strokeStyle = col; g.lineCap = 'round';
     if (p === 'sleep') { const br = 1 + Math.sin(t * 2.4) * .03; g.save(); g.scale(1, br); g.beginPath(); g.ellipse(0, -18, 50, 18, 0, 0, PI2); g.fill(); g.restore(); g.beginPath(); g.arc(38, -16, 15, 0, PI2); g.fill(); g.fillStyle = dk; g.beginPath(); g.ellipse(32, -24, 6, 10, -.5, 0, PI2); g.fill();
       g.strokeStyle = P.ink; g.lineWidth = 2; g.beginPath(); g.arc(44, -16, 3, 0, PI); g.stroke(); }
     else { const sit = p === 'sit', wag = Math.sin(t * 12) * .5;
@@ -680,7 +710,7 @@ const MORPH = (() => {
   }
   function cat(g, x, y, s, o = {}) { // кошка: col pose ('sit' | 'walk' | 'sleep') dir
     const t = o.t ?? T, dir = o.dir || 1, col = o.col || C.grey, u = s / 100, p = o.pose || 'sit';
-    g.save(); g.translate(x, y); ground(g, 0, 0, s * .9); g.scale(dir * u, u); g.fillStyle = col; g.strokeStyle = col; g.lineCap = 'round';
+    g.save(); g.translate(x, y); if (o.shadow !== false) ground(g, 0, 0, s * .9); g.scale(dir * u, u); g.fillStyle = col; g.strokeStyle = col; g.lineCap = 'round';
     if (p === 'sleep') { g.beginPath(); g.ellipse(0, -16, 40, 16, 0, 0, PI2); g.fill(); g.beginPath(); g.arc(30, -18, 13, 0, PI2); g.fill(); }
     else if (p === 'walk') { const sw = Math.sin(t * 8) * 6; g.lineWidth = 7; g.beginPath(); g.moveTo(-26, -24); g.lineTo(-26 + sw, 0); g.moveTo(22, -24); g.lineTo(22 - sw, 0); g.stroke(); g.beginPath(); g.ellipse(0, -32, 36, 13, 0, 0, PI2); g.fill();
       g.lineWidth = 5; g.beginPath(); g.moveTo(-34, -36); g.quadraticCurveTo(-56, -50, -48, -70); g.stroke(); g.beginPath(); g.arc(38, -46, 13, 0, PI2); g.fill(); }
@@ -755,7 +785,7 @@ const MORPH = (() => {
   function cues(s, list) { list.forEach(([t, n, v = .14, p]) => s.play(t, n, v, p ? { pitch: p } : {})); }
 
   return { W, H, P, F, GR, PI, PI2, DEG, font, cl, pr, lerp, eo, eo5, ei, eio, eb, spring, SP, track, kf, step, bump, hash, rnd, z2, mmss, hm, num,
-    c3, mix, rgba, lum, begin, background, light, floaters, cam, rr, shadow, blurred, pres, reveal, timeline, hero,
+    c3, mix, rgba, lum, begin, background, light, floaters, cam, rr, shadow, blurred, pres, reveal, timeline, hero, view,
     cursor, pointer, press, ripple, tw, text, typed, caret, roll, count, checkmark, icon, grad, tile, avatar,
     card, badge, row, seg, toggle, slider, progress, steps, calLayout, calendar, chart, bars, spinner, burst, field, notice,
     headLayout, caption, captions, hud, cues,
