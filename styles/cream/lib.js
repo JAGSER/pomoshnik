@@ -18,7 +18,7 @@ const CREAM = (() => {
     mono: '"DejaVu Sans Mono",ui-monospace,Menlo,"Roboto Mono",monospace',
     serif: '"DejaVu Serif",Georgia,"Noto Serif","Times New Roman",serif'
   };
-  let K = null, G = null, T = 0, SPR = null, IDX = null;
+  let K = null, G = null, T = 0, SPR = null, IDX = null, BG = '#EEE9E3';
 
   // ---------- время, изинги, пружины ----------
   const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -52,8 +52,36 @@ const CREAM = (() => {
   const rnd = seed => { let s = (seed >>> 0) || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; };
 
   // ---------- цвет ----------
+  // hx: любой цвет от режиссёра → строка canvas. '#RRGGBB'/'rgb(..)' как есть, число 0xRRGGBB → HEX, слово ('синий', 'рыжая', 'blue', 'ink') → палитра,
+  // true/неизвестное → undefined (берётся цвет по умолчанию), null остаётся null (там, где null значит «без заливки»).
+  const CWORD = [['красн', 'red'], ['оранж', 'orange'], ['желт', 'yellow'], ['зелен', 'green'], ['голуб', 'sky'], ['син', 'blue'], ['розов', 'pink'],
+    ['рыж', 'ginger'], ['коричн', 'brown'], ['бел', 'white'], ['черн', 'ink'], ['сер', 'grey'], ['кремов', 'cream'], ['морск', 'sea'], ['фиолет', '#7B52C9'],
+    ['сирен', '#9B7BD8'], ['бирюз', '#2FA7A0'], ['золот', 'yellow'], ['бежев', 'soft'], ['black', 'ink'], ['gray', 'grey'], ['purple', '#7B52C9'], ['violet', '#7B52C9'], ['beige', 'soft']];
+  const HXC = new Map();
+  function hx(c) {
+    if (c == null) return c; if (c === true || c === false) return undefined;
+    if (typeof c === 'number') return isFinite(c) ? '#' + ((Math.round(c) >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0') : undefined;
+    if (typeof c !== 'string') return undefined;
+    if (c[0] === '#' || /^(rgba?|hsla?)\(/.test(c)) return c;
+    if (HXC.has(c)) return HXC.get(c);
+    const s = c.trim().toLowerCase().replace(/ё/g, 'е'); let r;
+    if (P[s]) r = P[s]; else { const m = CWORD.find(([k]) => s.indexOf(k) === 0); if (m) r = P[m[1]] || m[1]; else if (/^[0-9a-f]{6}$/.test(s)) r = '#' + s; }
+    HXC.set(c, r); return r;
+  }
+  const CKEY = /^(col|top|legs|skirt|skin|hair|hatCol|roof|win|winOn|doorCol|awning|awning2|signBg|signCol|flagCol|trunk|stripe|cabinCol|light|wire|off|onCol|knob|chalk|frame|titleCol|fg|avCol|tcol|line|ringCol|dotCol|hl|hlBox|track|tickCol|headCol|dash|ink|front|back|bg|sleepCol|body|screen|itemCol|cabCol|counter)$/;
+  function fo(o) { // опции объекта: не объект → {}, цвета нормализуются (копия только если что-то поменялось)
+    if (!o || typeof o !== 'object') return {}; let c = null;
+    for (const k in o) { if (!CKEY.test(k)) continue; const v = o[k]; if (v == null || (typeof v === 'string' && v[0] === '#')) continue; const n = hx(v); if (n !== v) { c = c || Object.assign({}, o); c[k] = n; } }
+    return c || o;
+  }
+  const N = (v, d) => typeof v === 'number' && isFinite(v) ? v : d; // число или значение по умолчанию
   const CC = {};
-  const rgb = h => { if (CC[h]) return CC[h]; const n = parseInt(String(h).slice(1, 7), 16); return CC[h] = [n >> 16, (n >> 8) & 255, n & 255]; };
+  const rgb = h => {
+    if (CC[h]) return CC[h]; const s = hx(h); let r = [128, 128, 128];
+    if (typeof s === 'string' && s[0] === '#') { let x = s.slice(1); if (x.length === 3) x = x.replace(/./g, ch => ch + ch); const n = parseInt(x.slice(0, 6), 16); if (!isNaN(n)) r = [n >> 16, (n >> 8) & 255, n & 255]; }
+    else if (typeof s === 'string') { const m = s.match(/[\d.]+/g); if (m && m.length >= 3) r = [+m[0], +m[1], +m[2]]; }
+    return CC[h] = r;
+  };
   const rgba = (h, a) => { const c = rgb(h); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + cl(a) + ')'; };
   const mix = (a, b, p) => { const x = rgb(a), y = rgb(b); p = cl(p); return 'rgb(' + Math.round(lerp(x[0], y[0], p)) + ',' + Math.round(lerp(x[1], y[1], p)) + ',' + Math.round(lerp(x[2], y[2], p)) + ')'; };
   const isDark = h => { const c = rgb(h); return c[0] * .299 + c[1] * .587 + c[2] * .114 < 110; };
@@ -92,17 +120,33 @@ const CREAM = (() => {
     const t0 = list[i], t1 = i + 1 < list.length ? list[i + 1] : K.duration;
     return { i, t0, t1, lt: t - t0, d: t1 - t0, p: pr(t, t0, t1) };
   }
-  function cam(g, lt, fn, o = {}) { // после склейки кадр оседает из лёгкого наезда; drift 0…1: медленный наезд по сцене
-    const s = 1 + (o.amp ?? .05) * (1 - spring(lt, 120, 22)) + (o.drift ?? 0) * (o.zoom ?? .03) + (o.push || 0);
+  function cam(g, lt, fn, o = {}) { if (typeof fn === 'object' && fn) { const f2 = o; o = fn; fn = f2; } o = fo(o); if (typeof fn !== 'function') return; // после склейки кадр оседает из лёгкого наезда; drift 0…1: медленный наезд по сцене
+    const s = (1 + (o.amp ?? .05) * (1 - spring(N(lt, 9), 120, 22)) + (o.drift ?? 0) * (o.zoom ?? .03) + (o.push || 0)) * cl(N(o.z, 1), .5, 3);
+    const ddx = cl(N(o.dx, 0), -240, 240), ddy = cl(N(o.dy, 0), -240, 240); // камера не уводит землю за край кадра
     const cx = o.cx ?? W / 2, cy = o.cy ?? H * .52;
-    g.save(); g.translate(cx + (o.dx || 0), cy + (o.dy || 0)); g.scale(s, s); if (o.rot) g.rotate(o.rot * D2R); g.translate(-cx, -cy);
+    g.save(); g.translate(cx + ddx, cy + ddy); g.scale(s, s); if (o.rot) g.rotate(o.rot * D2R); g.translate(-cx, -cy);
     fn(g); g.restore();
+  }
+  // Сцена с картинкой: cam + обрезка всего, что выше зоны текста. lines: строк крупного слова (1|2, по умолчанию 2), size: его размер.
+  // Верх картинки = 520 + (lines-1)·1,08·size + 0,25·size + 60 (одна строка 230: y 637; две строки 190: y 832). o.top задаёт верх явно. Возвращает top.
+  function stage(g, lt, fn, o = {}) {
+    if (typeof fn === 'object' && fn) { const f2 = o; o = fn; fn = f2; } o = fo(o); if (typeof fn !== 'function') return 0;
+    const size = N(o.size, 210), lines = cl(Math.round(N(o.lines, 2)), 0, 3);
+    const top = N(o.top, lines ? 520 + (lines - 1) * 1.08 * size + .25 * size + 60 : 240);
+    g.save(); g.beginPath(); g.rect(-300, top, W + 600, H + 600 - top); g.clip(); cam(g, lt, fn, o); g.restore(); return top;
+  }
+  // Переход в конце сцены: закрывает кадр за dur (не больше 0,35 с), к моменту at кадр закрыт. kind 'wipe' (круг) | 'halftone' (растр); cx, cy: из предмета; col: цвет следующего фона.
+  function cut(g, t, at, o = {}) {
+    o = fo(o); at = N(at, 0); const dur = cl(N(o.dur, .35), .1, .35), p = pr(N(t, 0), at - dur, at);
+    if (p <= 0 || t >= at) return;
+    if (o.kind === 'halftone') halftone(g, eio(p), { cx: o.cx, cy: o.cy, col: o.col || P.night }); else wipe(g, N(o.cx, 540), N(o.cy, 1200), eo(p), o.col || P.orange);
   }
   function shake(g, lt, t0, dur = .3, amp = 6) { const q = lt > t0 ? 1 - pr(lt, t0, t0 + dur) : 0; if (q > 0) g.translate(Math.sin((lt - t0) * 70) * amp * q * q, Math.cos((lt - t0) * 53) * amp * .5 * q * q); }
 
   // ---------- фоны и переходы ----------
-  function bg(g, col) { g.fillStyle = col || P.cream; g.fillRect(-300, -300, W + 600, H + 600); }
-  function field(g, lt, o = {}) { // едва заметная сетка точек: дышит волной от центра и медленно плывёт (фоновый слой)
+  function ground(g, y, o = {}) { o = fo(o); y = N(y, 1600); g.fillStyle = o.col || P.soft; g.fillRect(-300, y, W + 600, H + 600 - y); if (o.line !== null) { g.fillStyle = o.line || mix(o.col || P.soft, P.ink, .12); g.fillRect(-300, y, W + 600, N(o.lw, 8)); } }
+  function bg(g, col) { BG = hx(col) || P.cream; g.fillStyle = BG; g.fillRect(-300, -300, W + 600, H + 600); }
+  function field(g, lt, o = {}) { o = fo(o); // едва заметная сетка точек: дышит волной от центра и медленно плывёт (фоновый слой)
     const gap = o.gap || 64, r0 = o.r || 2.6, cx = o.cx ?? W / 2, cy = o.cy ?? H / 2;
     g.fillStyle = o.col || (o.dark ? 'rgba(238,233,227,.09)' : 'rgba(21,20,19,.085)');
     const oy = ((lt * (o.speed ?? 10)) % gap + gap) % gap, ox = ((lt * (o.vx ?? 0)) % gap + gap) % gap;
@@ -115,14 +159,14 @@ const CREAM = (() => {
   }
   const reach = (cx, cy) => Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy)) + 40;
   function wipe(g, cx, cy, p, col) { // круг цвета col растёт из (cx,cy) и закрывает кадр при p=1
-    if (p <= 0) return; g.fillStyle = col || P.orange;
+    if (!(p > 0)) return; g.fillStyle = hx(col) || P.orange;
     if (p >= 1) { g.fillRect(-300, -300, W + 600, H + 600); return; }
     g.beginPath(); g.arc(cx, cy, p * reach(cx, cy), 0, TAU); g.fill();
   }
   function hole(g, cx, cy, r, col) { // всё кроме круга радиуса r залито col (раскрытие «диафрагмой»)
-    g.fillStyle = col; g.beginPath(); g.rect(-300, -300, W + 600, H + 600); if (r > 0) g.arc(cx, cy, r, 0, TAU, true); g.fill('evenodd');
+    g.fillStyle = hx(col) || P.night; g.beginPath(); g.rect(-300, -300, W + 600, H + 600); if (r > 0) g.arc(cx, cy, r, 0, TAU, true); g.fill('evenodd');
   }
-  function halftone(g, p, o = {}) { // растровый переход: точки col растут от центра и сливаются в сплошной цвет; p 0→1 закрывает кадр
+  function halftone(g, p, o = {}) { o = fo(o); // растровый переход: точки col растут от центра и сливаются в сплошной цвет; p 0→1 закрывает кадр
     if (p <= 0) return; const cx = o.cx ?? W / 2, cy = o.cy ?? H / 2, gap = o.gap || 40, band = o.band || 440;
     g.fillStyle = o.col || P.night; if (p >= 1) { g.fillRect(-300, -300, W + 600, H + 600); return; }
     const D = reach(cx, cy), Fr = p * (D + band), rin = Fr - band, rm = gap * .74;
@@ -138,6 +182,7 @@ const CREAM = (() => {
     g.fill();
   }
   function smear(g, dx, dy, n, fn) { // размытие движения: n полупрозрачных копий по хвосту (dx,dy), затем сам объект
+    if (typeof fn !== 'function') return; dx = N(dx, 0); dy = N(dy, 0); n = Math.min(8, N(n, 0));
     if (n > 0 && Math.abs(dx) + Math.abs(dy) > 2) for (let i = n; i >= 1; i--) {
       g.save(); g.globalAlpha *= .34 * Math.pow(1 - i / (n + 1), 1.3); g.translate(-dx * i / n, -dy * i / n); fn(g); g.restore();
     }
@@ -148,7 +193,7 @@ const CREAM = (() => {
   const font = (size, w = 800, fam = 'sans') => w + ' ' + Math.max(1, Math.round(size * 10) / 10) + 'px ' + (F[fam] || fam);
   function measure(g, s, size, w = 800, fam = 'sans') { g.font = font(size, w, fam); return g.measureText(String(s)).width; }
   function fit(g, s, size, maxW, w = 800, fam = 'sans') { const m = measure(g, s, size, w, fam); return m > maxW ? size * maxW / m : size; }
-  function text(g, s, x, y, size, o = {}) { // строка; o: w (вес), col, al, max (ширина, иначе уменьшит), a, fam
+  function text(g, s, x, y, size, o = {}) { o = fo(o); // строка; o: w (вес), col, al, max (ширина, иначе уменьшит), a, fam
     s = String(s); const w = o.w || 800, fam = o.fam || 'sans'; if (o.max) size = fit(g, s, size, o.max, w, fam);
     const a = o.a ?? 1; g.font = font(size, w, fam); const tw = g.measureText(s).width; if (a <= 0) return { w: tw, size };
     g.save(); g.globalAlpha *= a; g.textAlign = o.al || 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = o.col || P.ink; g.fillText(s, x, y); g.restore();
@@ -174,7 +219,7 @@ const CREAM = (() => {
   // Блок слов, появляющихся по озвучке. fx: 'rise' (из-под маски, по умолчанию) | 'whip' (въезд слева с размытием) | 'pop'.
   // o: size, w, al, maxW, col, hl (цвет ключевого), hlBox (плашка-пилюля под ключевым), dark, i (номер фразы), t0/step,
   //    shift (сдвиг всех времён), dur, out (время ухода), lh, dot (оранжевая точка-период), dotCol.
-  function words(g, t, spec, x, y, o = {}) {
+  function words(g, t, spec, x, y, o = {}) { o = fo(o);
     const it = parse(spec, o), wt = o.w || 800, fam = o.fam || 'sans', al = o.al || 'left', sh = o.shift || 0;
     const maxW = o.maxW || (al === 'center' ? 2 * Math.min(x - SAFE.x0, SAFE.x1 - x) : al === 'right' ? x - SAFE.x0 : SAFE.x1 - x);
     let size = o.size || 120; g.font = font(size, wt, fam);
@@ -192,6 +237,7 @@ const CREAM = (() => {
     let ex = x, ey = y;
     lines.forEach((ln, li) => {
       const by = y + li * lh, w0 = lw[li], sx = al === 'center' ? x - w0 / 2 : al === 'right' ? x - w0 : x; let cx = sx;
+      if (o.plate && qo < 1 && ln.some(e => t >= e.t + sh)) { g.fillStyle = typeof o.plate === 'string' ? (hx(o.plate) || BG) : BG; g.fillRect(sx - size * .2, by - size * .9, w0 + size * .4, size * 1.18); }
       ln.forEach(e => {
         const p = pr(t, e.t + sh, e.t + sh + dur);
         if (p > 0 && qo < 1) {
@@ -225,7 +271,7 @@ const CREAM = (() => {
     }
     return { x, y, size, lh, w: Math.max(...lw), n: lines.length, top: y - size * .78, bottom: y + (lines.length - 1) * lh + size * .25, end: { x: dx, y: dy, r } };
   }
-  function digits(g, s, x, y, size, o = {}) { // цифры фиксированной ширины: часы и счётчики не дёргаются
+  function digits(g, s, x, y, size, o = {}) { o = fo(o); // цифры фиксированной ширины: часы и счётчики не дёргаются
     s = String(s); g.font = font(size, o.w || 800, o.fam || 'sans');
     const cw = g.measureText('0').width * (o.cw ?? 1), ws = [...s].map(c => /\d/.test(c) ? cw : g.measureText(c).width);
     const tot = ws.reduce((a, b) => a + b, 0); let cx = o.al === 'center' ? x - tot / 2 : o.al === 'right' ? x - tot : x;
@@ -233,7 +279,7 @@ const CREAM = (() => {
     [...s].forEach((c, i) => { g.fillText(c, cx + ws[i] / 2, y); cx += ws[i]; }); g.restore();
     return { w: tot, cw };
   }
-  function odo(g, v, n, x, y, size, o = {}) { // механический счётчик: дробное v катится по n разрядам
+  function odo(g, v, n, x, y, size, o = {}) { o = fo(o); // механический счётчик: дробное v катится по n разрядам
     g.font = font(size, o.w || 800, o.fam || 'sans'); const cw = g.measureText('0').width * (o.cw ?? 1.02), tot = cw * n, lh = size * 1.04;
     const x0 = o.al === 'center' ? x - tot / 2 : o.al === 'right' ? x - tot : x; v = Math.max(0, v);
     g.save(); g.globalAlpha *= o.a ?? 1; g.beginPath(); g.rect(x0 - size * .2, y - size * .86, tot + size * .4, size * 1.06); g.clip();
@@ -251,14 +297,14 @@ const CREAM = (() => {
   // ---------- формы интерфейса ----------
   function rr(g, x, y, w, h, r) { r = Math.max(0, Math.min(r, w / 2, h / 2)); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function shadow(g, x, y, w, h, a = .22) { if (a <= 0) return; g.save(); g.globalAlpha *= a; g.drawImage(SPR.sh, x - w / 2, y - h / 2, w, h); g.restore(); }
-  function circle(g, x, y, r, col) { if (r <= 0) return; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
-  function pill(g, cx, cy, w, h, o = {}) { // пилюля; o.col, o.ring (обводка с отступом, как у кнопки в фокусе), o.sh (тень), o.line (контур)
+  function circle(g, x, y, r, col) { if (!(r > 0)) return; const c = hx(col); if (c != null) g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+  function pill(g, cx, cy, w, h, o = {}) { o = fo(o); // пилюля; o.col, o.ring (обводка с отступом, как у кнопки в фокусе), o.sh (тень), o.line (контур)
     w = Math.max(w, h); if (o.sh) shadow(g, cx, cy + h * .22, w * 1.12, h * 1.7, o.sh);
     if (o.col !== null) { g.fillStyle = o.col || P.orange; rr(g, cx - w / 2, cy - h / 2, w, h, h / 2); g.fill(); }
     if (o.line) { g.strokeStyle = o.line; g.lineWidth = o.lw || 4; rr(g, cx - w / 2, cy - h / 2, w, h, h / 2); g.stroke(); }
     if (o.ring) { const off = o.ringOff ?? h * .12; g.save(); g.globalAlpha *= o.ring; g.strokeStyle = o.ringCol || o.col || P.orange; g.lineWidth = o.ringW || 3; rr(g, cx - w / 2 - off, cy - h / 2 - off, w + off * 2, h + off * 2, h / 2 + off); g.stroke(); g.restore(); }
   }
-  function chip(g, s, cx, cy, o = {}) { // плашка-метка с текстом
+  function chip(g, s, cx, cy, o = {}) { o = fo(o); // плашка-метка с текстом
     const size = o.size || 40; g.font = font(size, o.w || 700, o.fam || 'text'); const tw = g.measureText(s).width, h = size * 1.7, dr = o.dot ? size * .22 : 0;
     const w = tw + size * 1.3 + (dr ? dr * 2 + size * .35 : 0), x = cx - w / 2;
     pill(g, cx, cy, w, h, { col: o.bg === undefined ? P.ink : o.bg, line: o.line, lw: o.lw });
@@ -266,14 +312,14 @@ const CREAM = (() => {
     g.fillStyle = o.col || P.cream; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillText(s, x + size * .65 + (dr ? dr * 2 + size * .35 : 0), cy + size * .36);
     return { w, h };
   }
-  function dot(g, x, y, r, o = {}) { // точка-герой: растягивается по скорости (vx, vy в px/с), сплющивается после приземления (land, с)
+  function dot(g, x, y, r, o = {}) { o = fo(o); // точка-герой: растягивается по скорости (vx, vy в px/с), сплющивается после приземления (land, с)
     if (r <= 0) return; const sp = Math.hypot(o.vx || 0, o.vy || 0), st = Math.min(.6, sp * (o.k ?? .00042));
     g.save(); g.translate(x, y);
     if (st > .015) { g.rotate(Math.atan2(o.vy || 0, o.vx || 0)); g.scale(1 + st, 1 / Math.sqrt(1 + st * 2)); }
     else if (o.land != null && o.land >= 0 && o.land < .8) { const s = .26 * Math.exp(-o.land * 8) * Math.cos(o.land * 24); g.scale(1 + s, 1 - s); }
     g.fillStyle = o.col || P.orange; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); g.restore();
   }
-  function trail(g, fn, t, r, o = {}) { // шлейф-призраки: fn(t) → {x, y}; n копий с шагом step секунд
+  function trail(g, fn, t, r, o = {}) { o = fo(o); if (typeof fn !== 'function') return; // шлейф-призраки: fn(t) → {x, y}; n копий с шагом step секунд
     const n = o.n || 5, step = o.step || .022;
     for (let i = n; i >= 1; i--) { const p = fn(t - i * step); g.save(); g.globalAlpha *= (o.a ?? .18) * (1 - i / (n + 1)); circle(g, p.x, p.y, r * (1 - .3 * i / n), o.col || P.orange); g.restore(); }
   }
@@ -282,12 +328,12 @@ const CREAM = (() => {
     const p = f(t), e = 1 / 120, p1 = f(t + e), p0 = f(t - e);
     return { x: p[0], y: p[1], vx: (p1[0] - p0[0]) / (2 * e), vy: (p1[1] - p0[1]) / (2 * e), land: t - (t0 + dur), p: pr(t, t0, t0 + dur) };
   }
-  function hops(t, keys, o = {}) { // цепочка прыжков: keys [[tStart, x, y], ...], первая точка: исходная
+  function hops(t, keys, o = {}) { o = fo(o); // цепочка прыжков: keys [[tStart, x, y], ...], первая точка: исходная
     let i = 0; for (let j = 1; j < keys.length; j++) if (t >= keys[j][0]) i = j;
     if (i === 0) return { x: keys[0][1], y: keys[0][2], vx: 0, vy: 0, land: 9, p: 1, i: 0 };
     const a = keys[i - 1], b = keys[i], r = hop(t, [a[1], a[2]], [b[1], b[2]], b[0], o.dur ?? .34, o.h ?? 140); r.i = i; return r;
   }
-  function knob(g, x, y, r, o = {}) { // круглая ручка с мягкой тенью; sx, sy: сжатие/растяжение
+  function knob(g, x, y, r, o = {}) { o = fo(o); // круглая ручка с мягкой тенью; sx, sy: сжатие/растяжение
     if (o.sh !== false) shadow(g, x, y + r * .22, r * 2.7 * (o.sx || 1), r * 2.5, o.sh ?? .2);
     g.save(); g.translate(x, y); g.scale(o.sx || 1, o.sy || 1); g.fillStyle = o.col || P.orange; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); g.restore();
   }
@@ -298,7 +344,7 @@ const CREAM = (() => {
   }
   // Тумблер «Фокус»: ручка: оранжевая точка-герой. on 0…1, v: скорость (из switchAt) для растяжения ручки.
   // o: off/onCol (цвет дорожки), knob (цвет ручки), dark, ring (0…1 обводка), sh, a. Возвращает {kx, ky, r, h}.
-  function toggle(g, cx, cy, w, on, o = {}) {
+  function toggle(g, cx, cy, w, on, o = {}) { o = fo(o);
     const h = o.h || w * .56, pad = h * .1, r = h / 2 - pad, x0 = cx - w / 2 + pad + r, x1 = cx + w / 2 - pad - r, c = cl(on);
     g.save(); g.globalAlpha *= o.a ?? 1;
     if (o.sh) shadow(g, cx, cy + h * .2, w * 1.1, h * 1.6, o.sh);
@@ -309,7 +355,7 @@ const CREAM = (() => {
     g.restore(); return { kx, ky: cy, r: r * (o.kr ?? 1), h };
   }
   // Уведомление-пилюля: аватар + строки-скелеты (или o.text). sleep 0…1: глаз закрывается, пилюля гаснет.
-  function notif(g, cx, cy, w, o = {}) {
+  function notif(g, cx, cy, w, o = {}) { o = fo(o);
     const h = w * (o.hr ?? .27), x = cx - w / 2, sl = cl(o.sleep || 0), fg = o.fg || P.cream;
     const col = sl > 0 ? mix(o.col || P.ink, o.sleepCol || P.mute, sl) : (o.col || P.ink);
     g.save(); g.globalAlpha *= o.a ?? 1;
@@ -328,7 +374,7 @@ const CREAM = (() => {
     }
     g.restore(); return { h, ax, ay: cy, ar };
   }
-  function pulse(g, cx, cy, w, h, lt, o = {}) { // расходящиеся контуры вокруг пилюли (звонок, пинг); период o.per
+  function pulse(g, cx, cy, w, h, lt, o = {}) { o = fo(o); // расходящиеся контуры вокруг пилюли (звонок, пинг); период o.per
     const per = o.per || .7, n = o.n || 2;
     for (let i = 0; i < n; i++) {
       const q = ((lt / per + i / n) % 1 + 1) % 1, off = q * (o.dist || 70);
@@ -336,11 +382,11 @@ const CREAM = (() => {
       rr(g, cx - w / 2 - off, cy - h / 2 - off, w + off * 2, h + off * 2, h / 2 + off); g.stroke(); g.restore();
     }
   }
-  function ping(g, x, y, r, q, o = {}) { // одиночное кольцо-отклик (касание, приземление), q 0→1
+  function ping(g, x, y, r, q, o = {}) { o = fo(o); // одиночное кольцо-отклик (касание, приземление), q 0→1
     if (q <= 0 || q >= 1) return; g.save(); g.globalAlpha *= (o.a ?? .5) * (1 - q); g.strokeStyle = o.col || P.ink; g.lineWidth = (o.lw || 6) * (1 - q) + 1;
     g.beginPath(); g.arc(x, y, r + eo(q) * (o.dist || 110), 0, TAU); g.stroke(); g.restore();
   }
-  function touch(g, x, y, lt, tTap, o = {}) { // касание пальцем: подлетает, нажимает в tTap, кольцо, уходит
+  function touch(g, x, y, lt, tTap, o = {}) { o = fo(o); // касание пальцем: подлетает, нажимает в tTap, кольцо, уходит
     const a0 = tTap - (o.lead ?? .42), col = o.col || P.ink, r0 = o.r || 54;
     ping(g, x, y, r0, pr(lt, tTap, tTap + .55), { col, a: .45 });
     if (lt < a0) return; const pin = spring(lt - a0, ...SP.soft), lv = lt - tTap - (o.hold ?? .3), pout = lv > 0 ? eo(pr(lv, 0, .32)) : 0;
@@ -351,30 +397,30 @@ const CREAM = (() => {
     circle(g, fx, fy, rf, rgba(col, (o.a ?? .16) * al));
     g.strokeStyle = rgba(o.line || P.white, .7 * al); g.lineWidth = 3; g.beginPath(); g.arc(fx, fy, rf, 0, TAU); g.stroke();
   }
-  function cursor(g, x, y, s = 1, press = 0, o = {}) { // стрелка-курсор (остриё в x,y)
+  function cursor(g, x, y, s = 1, press = 0, o = {}) { o = fo(o); // стрелка-курсор (остриё в x,y)
     g.save(); g.translate(x, y); g.scale(s * (1 - press * .12), s * (1 - press * .12));
     g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 46); g.lineTo(12, 35); g.lineTo(20, 54); g.lineTo(28, 50); g.lineTo(20, 32); g.lineTo(36, 32); g.closePath();
     g.lineWidth = 5; g.strokeStyle = o.line || P.white; g.stroke(); g.fillStyle = o.col || P.ink; g.fill(); g.restore();
   }
   function check(g, x, y, s, p, col, lw) { // галочка, прорисованная на долю p
     if (p <= 0) return; const A = [-.5, 0], B = [-.12, .38], C = [.55, -.42], L1 = Math.hypot(.38, .38), L2 = Math.hypot(.67, .8);
-    let rem = cl(p) * (L1 + L2); g.strokeStyle = col || P.ink; g.lineWidth = lw || s * .17; g.lineCap = g.lineJoin = 'round';
+    let rem = cl(p) * (L1 + L2); g.strokeStyle = hx(col) || P.ink; g.lineWidth = lw || s * .17; g.lineCap = g.lineJoin = 'round';
     g.beginPath(); g.moveTo(x + A[0] * s, y + A[1] * s); const f1 = Math.min(1, rem / L1);
     g.lineTo(x + lerp(A[0], B[0], f1) * s, y + lerp(A[1], B[1], f1) * s); rem -= L1;
     if (rem > 0) { const f2 = Math.min(1, rem / L2); g.lineTo(x + lerp(B[0], C[0], f2) * s, y + lerp(B[1], C[1], f2) * s); }
     g.stroke();
   }
-  function phone(g, cx, cy, h, o = {}, fn) { // телефон-силуэт: fn(g, x, y, w, h) рисует экран в его координатах
+  function phone(g, cx, cy, h, o = {}, fn) { o = fo(o); // телефон-силуэт: fn(g, x, y, w, h) рисует экран в его координатах
     const w = h * .49, x = cx - w / 2, y = cy - h / 2, b = h * .028;
     if (o.sh) shadow(g, cx, cy + h * .04, w * 1.25, h * 1.1, o.sh);
     g.fillStyle = o.body || P.ink; rr(g, x, y, w, h, h * .085); g.fill();
     g.save(); rr(g, x + b, y + b, w - b * 2, h - b * 2, h * .07); g.clip(); g.fillStyle = o.screen || P.paper; g.fillRect(x, y, w, h);
-    if (fn) fn(g, x + b, y + b, w - b * 2, h - b * 2); g.restore();
+    if (typeof fn === 'function') fn(g, x + b, y + b, w - b * 2, h - b * 2); g.restore();
     pill(g, cx, y + b + h * .03, w * .26, h * .028, { col: o.body || P.ink });
   }
 
   // ---------- диаграммы и кинетика ----------
-  function ring(g, cx, cy, r, p, o = {}) { // кольцо-таймер: дорожка (draw 0…1 прорисовка), дуга прогресса p от 12 часов, голова-точка
+  function ring(g, cx, cy, r, p, o = {}) { o = fo(o); // кольцо-таймер: дорожка (draw 0…1 прорисовка), дуга прогресса p от 12 часов, голова-точка
     const lw = o.lw || 22, a0 = -Math.PI / 2, dr = o.draw ?? 1; g.lineCap = 'round'; g.lineWidth = lw;
     if (dr > 0) { g.strokeStyle = o.track || (o.dark ? P.mid : P.line); g.beginPath(); g.arc(cx, cy, r, a0, a0 + TAU * cl(dr)); g.stroke(); }
     if (o.ticks) { g.strokeStyle = o.tickCol || (o.dark ? P.mid : P.mute); g.lineWidth = 4; g.beginPath(); for (let i = 0; i < o.ticks; i++) { const a = a0 + i / o.ticks * TAU, r1 = r + lw * .9, r2 = r1 + (i % 5 ? 12 : 28) * dr; g.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); } g.stroke(); }
@@ -385,7 +431,7 @@ const CREAM = (() => {
   }
   const springCurve = u => 1 - Math.exp(-5 * u) * (Math.cos(9.5 * u) + .526 * Math.sin(9.5 * u));
   // График пружины: оси, пунктир цели, кривая с перелётом рисуется до p, маркер-точка на конце. Возвращает {x, y, ty}.
-  function graph(g, x, y, w, h, p, o = {}) {
+  function graph(g, x, y, w, h, p, o = {}) { o = fo(o);
     const ink = o.ink || (o.dark ? P.cream : P.ink), ax = o.axes ?? 1, X = u => x + u * w, Y = u => y + h - springCurve(u) * h * .72, ty = y + h - h * .72;
     g.strokeStyle = ink; g.lineWidth = o.lw || 4; g.lineCap = 'round';
     g.beginPath(); g.moveTo(x, y + h - h * eo(ax)); g.lineTo(x, y + h); g.lineTo(x + w * eo(ax), y + h); g.stroke();
@@ -399,7 +445,7 @@ const CREAM = (() => {
     return { x: X(u), y: Y(u), ty };
   }
   // Струна-мембрана: прогиб push {x, d, w} и затухающая вибрация vib {lt, amp, f, decay}. Возвращает yAt(x).
-  function string(g, x0, x1, y, o = {}) {
+  function string(g, x0, x1, y, o = {}) { o = fo(o);
     const L = x1 - x0, push = o.push, vib = o.vib, n = o.n || 64;
     const yAt = x => {
       const u = cl((x - x0) / L), pin = Math.sin(Math.PI * u); let d = 0;
@@ -412,7 +458,7 @@ const CREAM = (() => {
     if (o.ends) { circle(g, x0, y, o.ends, o.col || P.ink); circle(g, x1, y, o.ends, o.col || P.ink); }
     return yAt;
   }
-  function wave(g, x0, x1, y, lt, o = {}) { // бегущая волна-поток; amp, len, speed; o.env(x): огибающая. Возвращает yAt(x)
+  function wave(g, x0, x1, y, lt, o = {}) { o = fo(o); // бегущая волна-поток; amp, len, speed; o.env(x): огибающая. Возвращает yAt(x)
     const A = o.amp ?? 40, k = TAU / (o.len || 420), sp = o.speed ?? 3, n = o.n || 80;
     const yAt = x => y + A * Math.sin((x - x0) * k - lt * sp) * (o.env ? o.env(x) : 1);
     g.strokeStyle = o.col || P.ink; g.lineWidth = o.lw || 6; g.lineCap = 'round'; g.beginPath();
@@ -421,7 +467,7 @@ const CREAM = (() => {
   }
   // Кольцо текста в 3D вокруг центра: передние буквы светлые, задние зеркальные и тусклые; o.mid(g) рисуется между слоями.
   // o: text, ang (поворот), tilt (наклон, 0.2…0.45), size (иначе по длине окружности), maxSize, front, back, p (сборка 0…1), w.
-  function ring3d(g, cx, cy, R, o = {}) {
+  function ring3d(g, cx, cy, R, o = {}) { o = fo(o);
     if (!o.text) return { size: 0 }; // текст кольца только из параметров
     let txt = o.text, size = o.size; const wt = o.w || 800, tilt = o.tilt ?? .32, fov = o.fov || 2000;
     g.font = font(100, wt);
@@ -447,7 +493,7 @@ const CREAM = (() => {
     if (!mid && o.mid) o.mid(g);
     return { size };
   }
-  function grid(g, cx, cy, cols, rows, gap, o = {}) { // сетка точек-событий: точка n вырастает пружиной в o.at(n) секунд
+  function grid(g, cx, cy, cols, rows, gap, o = {}) { o = fo(o); // сетка точек-событий: точка n вырастает пружиной в o.at(n) секунд
     const r = o.r || gap * .2, t = o.t ?? T, pts = []; g.fillStyle = o.col || P.ink; g.beginPath();
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const n = j * cols + i, x = cx + (i - (cols - 1) / 2) * gap, y = cy + (j - (rows - 1) / 2) * gap; pts.push([x, y]);
@@ -460,7 +506,7 @@ const CREAM = (() => {
 
   // ---------- HUD: строка состояния телефона ----------
   // o: time ('09:41'), label (подпись тумблера, только по теме), on 0…1 (мини-тумблер; без on и label его нет), v, dark 0…1, a.
-  function status(g, o = {}) {
+  function status(g, o = {}) { o = fo(o);
     const a = o.a ?? 1; if (a <= 0) return; const dk = cl(o.dark || 0), y = o.y || 168, ink = mix(P.ink, P.cream, dk);
     g.save(); g.globalAlpha *= a;
     digits(g, o.time || '09:00', 72, y, 40, { w: 700, col: ink });
@@ -472,18 +518,18 @@ const CREAM = (() => {
 
   // ---------- типовые объекты: люди, город, природа, транспорт ----------
   // Язык стиля: плоские заливки без контуров, скруглённые концы линий, ink/крем + один цвет предмета. Опорная точка: низ по центру (x, y = земля).
-  const seg = (g, x0, y0, x1, y1, w, col) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+  const seg = (g, x0, y0, x1, y1, w, col) => { const c = hx(col); if (c != null) g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
   const limb = (x, y, len, a) => [x + Math.sin(a) * len, y + Math.cos(a) * len]; // a: от вертикали вниз, + вперёд
   // Человек. h: рост в px (ребёнок: передай меньший h). o: age 'adult'|'kid'|'old', pose 'stand'|'walk'|'run'|'wave'|'sit'|'hold'|'dance'|'ride',
   //   ph (фаза шага/танца, по умолчанию от t), dir 1|-1 (взгляд вправо/влево), skin, hair, hairStyle 'short'|'long'|'bun'|'none',
   //   top (куртка), legs (брюки), skirt (цвет юбки вместо брюк), hat 'helmet'|'cap'|'scarf', hatCol, bag (цвет рюкзака), cane, glasses,
   //   face (глаза; по умолчанию при h ≥ 240), edge (обводка цветом фона, чтобы соседние люди не сливались), item(g, hx, hy, s) в руке.
   // Возвращает {hx, hy (рука спереди), head:[x,y], top}.
-  function person(g, x, y, h, o = {}) {
+  function person(g, x, y, h, o = {}) { if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); h = N(h, 360);
     const age = o.age || 'adult', kid = age === 'kid', old = age === 'old', pose = o.pose || 'stand', dir = o.dir || 1;
     const ph = o.ph ?? T * (pose === 'run' ? 11 : pose === 'dance' ? 5 : 7);
     const hr = h * (kid ? .118 : .088), lw = h * (kid ? .095 : .082), aw = h * (kid ? .072 : .064), tw = h * (kid ? .21 : .23);
-    let hip = y - h * (kid ? .41 : .47), leg = y - hip - lw * .4, tl = h * (kid ? .29 : .32), lean = old ? .16 : pose === 'run' ? .2 : 0;
+    let hip = y - h * (kid ? .41 : .47), leg = y - hip - lw * .4, tl = h * (kid ? .29 : .32), lean = old ? .16 : pose === 'run' ? .2 : pose === 'ride' ? .25 : 0;
     let la = 0, lb = 0, kneeF = null, kneeB = null, bob = 0;
     if (pose === 'walk') { la = Math.sin(ph) * .42; lb = -la; bob = Math.abs(Math.cos(ph)) * h * .012; }
     else if (pose === 'run') { la = Math.sin(ph) * .75; lb = -la; bob = Math.abs(Math.cos(ph)) * h * .03; }
@@ -492,15 +538,16 @@ const CREAM = (() => {
     hip -= bob;
     const shX = x + Math.sin(lean) * tl * dir, shY = hip - Math.cos(lean) * tl, hx0 = shX + dir * hr * .25, hy0 = shY - hr * 1.18;
     const skin = o.skin || P.skin, top = o.top || P.ink, legs = o.legs || (o.skirt ? skin : P.mid);
-    const hair = o.hair || (old ? P.hairG : P.ink), face = o.face ?? h >= 240;
+    const hair = o.hair || (old ? P.hairG : P.ink), face = o.face ?? h >= 240, bagC = o.bag ? (hx(o.bag) || P.orange) : null;
     let aF, aB, foreF = 0, foreB = 0;
     if (pose === 'walk' || pose === 'run') { aF = -la * 1.1; aB = la * 1.1; foreF = foreB = pose === 'run' ? -1.3 : -.25; }
     else if (pose === 'wave') { aB = .12; aF = -2.7 + Math.sin(T * 9 + x) * .35; foreF = -.4; }
-    else if (pose === 'hold' || pose === 'sit' && o.item) { aF = -1.05; aB = -.95; foreF = -.5; foreB = -.5; }
-    else if (pose === 'ride') { aF = -1.15; aB = -1.1; }
+    else if (pose === 'hold' || pose === 'sit' && o.item) { aF = .5; aB = .42; foreF = 1.05; foreB = 1.05; } // руки вперёд у груди
+    else if (pose === 'ride') { aF = .55; aB = .5; foreF = .38; foreB = .38; } // руки на руль
+    else if (pose === 'give') { aF = 1.42; foreF = .08; aB = .12; } // протягивает вперёд
     else if (pose === 'dance') { aF = -2.5 + Math.sin(ph) * .5; aB = 2.5 + Math.sin(ph) * .5; foreF = -.5; foreB = .5; }
     else { aF = -.1; aB = .1; }
-    if (old && o.cane) aF = -.45;
+    if (old && o.cane) aF = .45;
     const ua = (kid ? .2 : .19) * h, fa = (kid ? .17 : .17) * h;
     const arm = (a, fo, side) => { const s0 = [shX + side * tw * .1, shY + aw * .55], e = limb(s0[0], s0[1], ua, a * dir), w2 = limb(e[0], e[1], fa, (a + fo) * dir); return [s0, e, w2]; };
     const AF = arm(aF, foreF, 1), AB = arm(aB, foreB, -1);
@@ -516,13 +563,13 @@ const CREAM = (() => {
       const poly = (pts, w, c) => { g.strokeStyle = C2(c); g.lineWidth = w + wd; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.stroke(); };
       poly(AB, aw, mono ? top : mix(top, P.ink, .25)); if (!mono) circle(g, AB[2][0], AB[2][1], aw * .62, skin);
       if (!o.skirt) poly(LB, lw, mix(legs, P.ink, .2)); else poly(LB, lw * .8, skin);
-      if (o.bag) { g.fillStyle = C2(o.bag); rr(g, shX - dir * (tw * .5 + h * .07) - wd / 2, shY + h * .02 - wd / 2, h * .13 + wd, h * .2 + wd, h * .04); g.fill(); }
+      if (bagC) { g.fillStyle = C2(bagC); rr(g, shX - dir * (tw * .5 + h * .07) - wd / 2, shY + h * .02 - wd / 2, h * .13 + wd, h * .2 + wd, h * .04); g.fill(); }
       if (!o.skirt) poly(LF, lw, legs); else poly(LF, lw * .8, skin);
       g.save(); g.translate(x, hip + lw * .2); g.rotate(lean * dir); g.fillStyle = C2(top);
       rr(g, -tw / 2 - wd / 2, -tl - lw * .3 - wd / 2, tw + wd, tl + lw * .5 + wd, tw * .42); g.fill();
       if (o.skirt) { g.fillStyle = C2(o.skirt); g.beginPath(); g.moveTo(-tw * .52 - wd / 2, -lw * .5); g.lineTo(tw * .52 + wd / 2, -lw * .5); g.lineTo(tw * .85 + wd / 2, h * .2 + wd / 2); g.lineTo(-tw * .85 - wd / 2, h * .2 + wd / 2); g.closePath(); g.fill(); }
       g.restore();
-      if (o.bag && !mono) { g.fillStyle = mix(o.bag, P.ink, .25); rr(g, shX - dir * tw * .25 - aw * .3, shY + aw * .2, aw * .6, tl * .55, aw * .3); g.fill(); }
+      if (bagC && !mono) { g.fillStyle = mix(bagC, P.ink, .25); rr(g, shX - dir * tw * .25 - aw * .3, shY + aw * .2, aw * .6, tl * .55, aw * .3); g.fill(); }
       poly(AF, aw, top); if (!mono) circle(g, AF[2][0], AF[2][1], aw * .62, skin);
       if (o.hairStyle === 'long' || (!o.hairStyle && o.skirt && !old && o.hat !== 'scarf')) { g.fillStyle = C2(hair); rr(g, (dir > 0 ? hx0 - hr * 1.08 : hx0 - hr * .1) - wd / 2, hy0 - hr * .4, hr * 1.18 + wd, hr * 2 + wd / 2, hr * .5); g.fill(); }
       circle(g, hx0, hy0, hr + wd / 2, C2(skin));
@@ -538,22 +585,118 @@ const CREAM = (() => {
     if (face) { const ex = hx0 + dir * hr * .3; circle(g, ex - hr * .2, hy0 + hr * .05, hr * .1, P.ink); circle(g, ex + hr * .22, hy0 + hr * .05, hr * .1, P.ink); g.strokeStyle = P.ink; g.lineWidth = hr * .08; g.beginPath(); g.arc(ex, hy0 + hr * .28, hr * .22, .2 * Math.PI, .8 * Math.PI); g.stroke(); }
     if (o.glasses) { g.strokeStyle = P.ink; g.lineWidth = hr * .09; const ex = hx0 + dir * hr * .3; g.beginPath(); g.arc(ex - hr * .2, hy0 + hr * .05, hr * .2, 0, TAU); g.moveTo(ex + hr * .42, hy0 + hr * .05); g.arc(ex + hr * .22, hy0 + hr * .05, hr * .2, 0, TAU); g.stroke(); }
     if (old && o.cane) seg(g, AF[2][0], AF[2][1], AF[2][0] + dir * h * .04, y, aw * .45, P.brown);
-    if (o.item) o.item(g, AF[2][0], AF[2][1], h);
+    if (typeof o.item === 'function') o.item(g, AF[2][0], AF[2][1], h);
+    else if (o.item) held(g, String(o.item), AF[2][0], AF[2][1], h, dir, o.itemCol, pose === 'hold' || pose === 'sit' ? AB[2] : null);
     g.restore();
     return { hx: AF[2][0], hy: AF[2][1], hx2: AB[2][0], hy2: AB[2][1], head: [hx0, hy0], top: hy0 - hr };
   }
+  // Предмет в руке по имени (o.item: 'basket'|'bag'|'bread'|'baguette'|'box'|'flowers'|'jar'|'cup'|'apple'…); hx,hy: кисть, h: рост.
+  function held(g, kind, x, y, h, dir, col, hb) {
+    const u = h * .01; col = hx(col);
+    if (hb && /box|crate|ящик/.test(kind)) { const cx = (x + hb[0]) / 2 + dir * u * 6, cy = (y + hb[1]) / 2; crate(g, cx, cy + u * 9, u * 30, { kind: 'apple' }); return; }
+    if (kind === 'box' || kind === 'crate') { crate(g, x + dir * u * 4, y + u * 16, u * 26, { kind: 'apple' }); return; }
+    if (kind === 'basket') { const bw = u * 22, bh = u * 12, by = y + u * 13; g.strokeStyle = col || P.brown; g.lineWidth = u * 1.6; g.beginPath(); g.arc(x, by - bh * .1, bw * .42, Math.PI, TAU); g.stroke();
+      pile(g, x, by - bh * .2, bw * .8, 'apple', 3, u * 7); g.fillStyle = col || P.brown; g.beginPath(); g.moveTo(x - bw / 2, by - bh * .3); g.lineTo(x + bw / 2, by - bh * .3); g.lineTo(x + bw * .4, by + bh * .7); g.lineTo(x - bw * .4, by + bh * .7); g.closePath(); g.fill();
+      g.strokeStyle = mix(col || P.brown, P.ink, .3); g.lineWidth = u * .8; g.beginPath(); for (let i = 1; i < 3; i++) { const yy = by - bh * .3 + i * bh / 3; g.moveTo(x - bw * .46 + i * u * .3, yy); g.lineTo(x + bw * .46 - i * u * .3, yy); } g.stroke(); return; }
+    if (kind === 'bag') { const bw = u * 17, bh = u * 21, by = y + u * 3; produce(g, x - bw * .18, by + u * 4, u * 9, 'greens'); produce(g, x + bw * .2, by + u * 2, u * 24, 'baguette', null, -1.2);
+      g.strokeStyle = col || P.soft; g.lineWidth = u * 1.2; g.beginPath(); g.arc(x, by + u * 3, bw * .25, Math.PI, TAU); g.stroke();
+      g.fillStyle = col || P.soft; rr(g, x - bw / 2, by + u * 3, bw, bh, u * 1.5); g.fill(); g.fillStyle = mix(col || P.soft, P.ink, .12); g.fillRect(x - bw / 2, by + u * 3, bw, u * 2.4); return; }
+    if (kind === 'flowers') { g.save(); g.translate(x, y); g.rotate(-dir * .25); seg(g, 0, u * 8, 0, -u * 14, u * 1.4, P.green); seg(g, 0, u * 4, -u * 5, -u * 10, u * 1.2, P.green); seg(g, 0, u * 4, u * 5, -u * 11, u * 1.2, P.green);
+      [[0, -16, 0], [-6, -12, 1], [6, -13, 2], [-2, -20, 1]].forEach(([dx, dy, k]) => circle(g, dx * u, dy * u, u * 3.8, [col || P.pink, P.yellow, P.orange][k])); g.restore(); return; }
+    if (kind === 'cup') { g.fillStyle = col || P.white; rr(g, x - u * 3.5, y - u * 5, u * 7, u * 8, u * 1.5); g.fill(); return; }
+    produce(g, x + dir * u * 2, y + u * 5, u * (/bread|loaf|baguette|хлеб|батон/.test(kind) ? 24 : 8), kind, col, /baguette|батон/.test(kind) ? -dir * .9 : 0);
+  }
+  // Продукт рынка: x центр, y опора (стол/дно ящика), s размер. kind: apple tomato pear orange plum carrot cabbage pumpkin potato cucumber
+  //   bread (каравай) baguette jar (мёд) milk egg cheese fish greens flower; col перекрашивает; rot поворот.
+  function produce(g, x, y, s, kind, col, rot) {
+    s = N(s, 60); x = N(x, 540); y = N(y, 1200); kind = String(kind || 'apple').toLowerCase(); col = hx(col);
+    const AL = [[/flower|цвет|букет/, 'flower'], [/помид|томат/, 'tomato'], [/яблок/, 'apple'], [/груш/, 'pear'], [/апельс|мандар/, 'orange'], [/слив/, 'plum'], [/морков/, 'carrot'], [/капуст/, 'cabbage'], [/тыкв/, 'pumpkin'], [/картоф|картош/, 'potato'], [/огур/, 'cucumber'], [/багет|батон/, 'baguette'], [/хлеб|каравай|булк/, 'bread'], [/мед|мёд|банк|jar|honey/, 'jar'], [/молок|бутыл/, 'milk'], [/яйц|egg/, 'egg'], [/сыр/, 'cheese'], [/рыб/, 'fish'], [/зелен|укроп|салат/, 'greens']];
+    const al = AL.find(([r]) => r.test(kind)), k = al ? al[1] : kind;
+    g.save(); g.translate(x, y); if (rot) g.rotate(rot); g.lineCap = 'round';
+    const round = (c, r) => circle(g, 0, -r, r, c);
+    if (k === 'tomato') { round(col || P.red, s / 2); g.fillStyle = P.green; g.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * TAU / 5; g.moveTo(0, -s * .98); g.lineTo(Math.cos(a) * s * .22, -s * .98 + Math.sin(a) * s * .12 + s * .06); } g.lineWidth = s * .07; g.strokeStyle = P.green; g.stroke(); }
+    else if (k === 'pear') { g.fillStyle = col || '#B8C545'; g.beginPath(); g.arc(0, -s * .36, s * .38, 0, TAU); g.arc(0, -s * .8, s * .24, 0, TAU); g.fill(); seg(g, 0, -s * 1.02, s * .06, -s * 1.16, s * .06, P.brown); }
+    else if (k === 'orange' || k === 'plum' || k === 'egg' || k === 'potato') { const c = col || { orange: P.orange, plum: '#6E3A8E', egg: P.paper, potato: '#C79A62' }[k]; g.fillStyle = c; g.beginPath(); g.ellipse(0, -s * .42, s * (k === 'egg' ? .34 : k === 'potato' ? .55 : .48), s * (k === 'egg' ? .44 : k === 'potato' ? .38 : .44), 0, 0, TAU); g.fill(); if (k === 'orange') circle(g, s * .08, -s * .8, s * .05, P.green); }
+    else if (k === 'carrot') { g.fillStyle = col || P.orange; g.beginPath(); g.moveTo(-s * .55, -s * .3); g.quadraticCurveTo(-s * .5, -s * .02, -s * .3, -s * .04); g.lineTo(s * .55, -s * .16); g.lineTo(-s * .3, -s * .52); g.quadraticCurveTo(-s * .5, -s * .5, -s * .55, -s * .3); g.fill(); [[-.9, -.5], [-.95, -.3], [-.85, -.15]].forEach(([a, b]) => seg(g, -s * .55, -s * .3, s * a, s * b - s * .3, s * .08, P.green)); }
+    else if (k === 'cabbage') { round(col || '#8CBF5A', s / 2); g.strokeStyle = mix(col || '#8CBF5A', P.ink, .25); g.lineWidth = s * .05; g.beginPath(); g.arc(-s * .2, -s * .5, s * .32, -.9, .9); g.moveTo(s * .3, -s * .78); g.arc(s * .2, -s * .5, s * .32, Math.PI - .9 + .3, Math.PI + .9, true); g.stroke(); }
+    else if (k === 'pumpkin') { const c = col || P.orange; g.fillStyle = mix(c, P.ink, .15); g.beginPath(); g.ellipse(0, -s * .36, s * .56, s * .36, 0, 0, TAU); g.fill(); g.fillStyle = c; g.beginPath(); g.ellipse(-s * .26, -s * .36, s * .3, s * .35, 0, 0, TAU); g.ellipse(s * .26, -s * .36, s * .3, s * .35, 0, 0, TAU); g.fill(); g.beginPath(); g.ellipse(0, -s * .36, s * .24, s * .36, 0, 0, TAU); g.fill(); seg(g, 0, -s * .7, s * .06, -s * .86, s * .1, P.brown); }
+    else if (k === 'cucumber') { g.fillStyle = col || P.green; rr(g, -s * .55, -s * .26, s * 1.1, s * .26, s * .13); g.fill(); }
+    else if (/bread|loaf|хлеб|каравай/.test(k)) { const c = col || '#C98A4B'; g.fillStyle = c; g.beginPath(); g.ellipse(0, -s * .05, s * .5, s * .38, 0, Math.PI, TAU); g.closePath(); g.fill(); g.strokeStyle = mix(c, P.paper, .45); g.lineWidth = s * .04; g.beginPath(); for (let i = -1; i <= 1; i++) { g.moveTo(i * s * .2 - s * .07, -s * .32 + Math.abs(i) * s * .05); g.lineTo(i * s * .2 + s * .07, -s * .18 + Math.abs(i) * s * .05); } g.stroke(); }
+    else if (/baguette|батон/.test(k)) { const c = col || '#C98A4B'; g.fillStyle = c; rr(g, -s * .5, -s * .14, s, s * .14, s * .07); g.fill(); g.strokeStyle = mix(c, P.paper, .45); g.lineWidth = s * .025; g.beginPath(); for (let i = -2; i <= 2; i++) { g.moveTo(i * s * .16 - s * .04, -s * .11); g.lineTo(i * s * .16 + s * .04, -s * .04); } g.stroke(); }
+    else if (k === 'jar' || /мед|мёд|honey/.test(k)) { const c = col || '#F2A900'; g.fillStyle = c; rr(g, -s * .32, -s * .78, s * .64, s * .78, s * .12); g.fill(); g.fillStyle = P.ink; rr(g, -s * .34, -s * .92, s * .68, s * .16, s * .05); g.fill(); g.fillStyle = P.paper; rr(g, -s * .24, -s * .5, s * .48, s * .24, s * .04); g.fill(); g.fillStyle = rgba(P.white, .35); rr(g, -s * .24, -s * .72, s * .08, s * .5, s * .04); g.fill(); }
+    else if (k === 'milk') { g.fillStyle = col || P.white; rr(g, -s * .22, -s * .9, s * .44, s * .9, s * .1); g.fill(); g.fillRect(-s * .12, -s * 1.12, s * .24, s * .3); g.fillStyle = P.blue; g.fillRect(-s * .22, -s * .55, s * .44, s * .16); }
+    else if (k === 'cheese') { g.fillStyle = col || P.yellow; g.beginPath(); g.moveTo(-s * .5, 0); g.lineTo(s * .5, 0); g.lineTo(s * .5, -s * .42); g.lineTo(-s * .5, -s * .2); g.closePath(); g.fill(); [[-.1, -.12, .06], [.25, -.2, .08]].forEach(([a, b, r]) => circle(g, a * s, b * s, r * s, mix(col || P.yellow, P.ink, .2))); }
+    else if (k === 'fish') { const c = col || P.sky; g.fillStyle = c; g.beginPath(); g.ellipse(0, -s * .19, s * .38, s * .17, 0, 0, TAU); g.fill(); g.beginPath(); g.moveTo(-s * .3, -s * .19); g.lineTo(-s * .56, -s * .36); g.lineTo(-s * .56, -s * .02); g.closePath(); g.fill(); circle(g, s * .23, -s * .23, s * .04, P.ink); }
+    else if (k === 'greens') { g.strokeStyle = col || P.green; g.lineWidth = s * .14; g.beginPath(); for (let i = -2; i <= 2; i++) { g.moveTo(i * s * .06, 0); g.quadraticCurveTo(i * s * .2, -s * .5, i * s * .3, -s * (.9 - Math.abs(i) * .12)); } g.stroke(); }
+    else if (k === 'flower') { seg(g, 0, 0, 0, -s * .8, s * .07, P.green); circle(g, 0, -s * .86, s * .2, col || P.pink); circle(g, 0, -s * .86, s * .08, P.yellow); }
+    else { round(col || P.red, s / 2); seg(g, 0, -s * .98, s * .08, -s * 1.16, s * .07, P.brown); g.fillStyle = P.green; g.beginPath(); g.ellipse(s * .2, -s * 1.06, s * .16, s * .07, -.5, 0, TAU); g.fill(); }
+    g.restore();
+  }
+  // Горка из n одинаковых продуктов шириной w (низ y): ряды сужаются кверху. s размер одного.
+  function pile(g, x, y, w, kind, n, s, col) {
+    w = N(w, 200); s = N(s, w / 4); n = Math.max(1, Math.min(40, Math.round(N(n, 6)))); const per = Math.max(1, Math.floor(w / (s * .92)));
+    let left = n, row = 0;
+    while (left > 0 && row < 8) { const m = Math.min(left, Math.max(1, per - row)); for (let i = 0; i < m; i++) produce(g, x + (i - (m - 1) / 2) * s * .92, y - row * s * .72, s, kind, col); left -= m; row++; }
+  }
+  // Деревянный ящик с горкой продуктов: x центр, y низ, w ширина. o.kind, o.col (цвет продукта), o.n, o.s, o.wood.
+  function crate(g, x, y, w, o = {}) {
+    if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 260);
+    const h = w * .42, wood = hx(o.wood) || '#B9824E', s = N(o.s, w * .24);
+    g.fillStyle = mix(wood, P.ink, .35); g.fillRect(x - w / 2, y - h, w, h * .3);
+    if (o.kind !== null) pile(g, x, y - h * .45, w * .92, o.kind || 'apple', N(o.n, Math.round(w / (s * .92)) * 2 - 1), s, o.col);
+    g.fillStyle = wood; rr(g, x - w / 2, y - h * .62, w, h * .62, w * .02); g.fill();
+    g.fillStyle = mix(wood, P.ink, .22); g.fillRect(x - w / 2, y - h * .33, w, h * .05); g.fillRect(x - w / 2 + w * .05, y - h * .62, w * .05, h * .62); g.fillRect(x + w / 2 - w * .1, y - h * .62, w * .05, h * .62);
+    return { top: y - h * .45 - s * 1.5 };
+  }
+  // Торговый прилавок рынка: x центр, y земля, w ширина (h высота тента, по умолчанию 1.05w). o: awning (цвет полос), awning2, sign (текст на тенте),
+  //   goods [{kind, col, n}] (товар на прилавке слева направо), col (цвет прилавка), counter (цвет столешницы), seller {...person} (продавец за прилавком, h по умолчанию 0.62 высоты тента), mid(g) свой слой за прилавком.
+  function stall(g, x, y, w, o = {}) {
+    if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 560);
+    const h = N(o.h, w * 1.05), aw = o.awning || P.orange, pw = w * .035, ty = y - h, cy = y - h * .3;
+    seg(g, x - w / 2 + pw, y, x - w / 2 + pw, ty + h * .08, pw * 1.4, P.ink); seg(g, x + w / 2 - pw, y, x + w / 2 - pw, ty + h * .08, pw * 1.4, P.ink);
+    if (o.seller && typeof o.seller === 'object') person(g, x + N(o.seller.dx, 0), y, N(o.seller.h, h * .66), Object.assign({ pose: 'stand' }, o.seller));
+    if (typeof o.mid === 'function') o.mid(g, cy);
+    const sh = h * .11, n = o.stripes || 6, sw = w * 1.06 / n, ah = h * .1, ay = ty + sh;
+    g.fillStyle = o.signBg || P.ink; rr(g, x - w * .53, ty, w * 1.06, sh, sh * .2); g.fill();
+    if (o.sign) text(g, o.sign, x, ty + sh * .74, sh * .58, { al: 'center', col: o.signCol || P.cream, max: w * .92, w: 800 });
+    for (let i = 0; i < n; i++) { g.fillStyle = i % 2 ? (o.awning2 || P.white) : aw; const ax = x - w * .53 + i * sw; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ax + sw, ay); g.lineTo(ax + sw, ay + ah); g.arc(ax + sw / 2, ay + ah, sw / 2, 0, Math.PI); g.closePath(); g.fill(); }
+    const goods = Array.isArray(o.goods) ? o.goods.filter(q => q) : [], gw = w * .9 / Math.max(1, goods.length);
+    goods.forEach((q, i) => { const gx = x - w * .45 + gw * (i + .5); if (typeof q === 'string') q = { kind: q }; const s = N(q.s, Math.min(gw / 3.6, w * .085)), per = Math.max(1, Math.floor(gw * .92 / (s * .92))); pile(g, gx, cy, gw * .92, q.kind || 'apple', N(q.n, per * 2 - 1), s, hx(q.col)); });
+    g.fillStyle = o.counter || P.brown; rr(g, x - w / 2 - w * .02, cy, w * 1.04, h * .045, h * .015); g.fill();
+    g.fillStyle = o.col || P.ink; g.fillRect(x - w / 2 + pw * .4, cy + h * .045, w - pw * .8, y - cy - h * .045);
+    if (o.tag) { g.fillStyle = P.paper; rr(g, x - w * .14, cy + h * .1, w * .28, h * .1, h * .02); g.fill(); text(g, o.tag, x, cy + h * .172, h * .06, { al: 'center', col: P.ink, max: w * .25, w: 800 }); }
+    return { top: ty, cy, x0: x - w / 2, x1: x + w / 2 };
+  }
+  // Фургон фермера: x центр, y земля, w длина. o: col кузова, cabCol кабины, sign (надпись на борту), dir 1|-1, roll (путь px для колёс), driver (цвет куртки водителя), open 0…1 задняя дверь.
+  function van(g, x, y, w, o = {}) {
+    if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 640);
+    const d = o.dir || 1, h = w * .46, r = w * .09, col = o.col || P.green, cab = o.cabCol || col, top = -h - r * .4, bot = -r * .55;
+    g.save(); g.translate(x, y); g.scale(d, 1);
+    if (o.open) { g.fillStyle = mix(col, P.ink, .45); rr(g, -w / 2 - w * .16 * cl(o.open), top + h * .06, w * .16 * cl(o.open), h * .8, w * .01); g.fill(); }
+    g.fillStyle = col; rr(g, -w / 2, top, w * .68, bot - top, w * .03); g.fill();
+    g.fillStyle = cab; g.beginPath(); g.moveTo(w * .16, bot); g.lineTo(w * .16, top + h * .18); g.lineTo(w * .3, top + h * .18); g.lineTo(w * .45, top + h * .5); g.quadraticCurveTo(w * .5, top + h * .52, w * .5, top + h * .62); g.lineTo(w * .5, bot); g.closePath(); g.fill();
+    g.fillStyle = o.win || P.sky; g.beginPath(); g.moveTo(w * .21, top + h * .26); g.lineTo(w * .29, top + h * .26); g.lineTo(w * .41, top + h * .5); g.lineTo(w * .21, top + h * .5); g.closePath(); g.fill();
+    if (o.driver) { circle(g, w * .27, top + h * .36, h * .075, P.skin); g.fillStyle = hx(o.driver) || P.ink; g.fillRect(w * .225, top + h * .43, h * .19, h * .07); }
+    g.fillStyle = mix(cab, P.ink, .25); g.fillRect(w * .2, top + h * .56, w * .03, h * .05);
+    g.fillStyle = P.ink; rr(g, -w / 2 - w * .01, bot - h * .12, w * 1.02, h * .12, h * .04); g.fill();
+    circle(g, w * .48, top + h * .7, w * .022, P.lit);
+    if (o.sign) { g.fillStyle = o.signBg || P.paper; rr(g, -w * .44, top + h * .16, w * .52, h * .4, h * .06); g.fill(); g.save(); g.scale(d, 1); text(g, o.sign, d * -w * .18, top + h * .43, h * .2, { al: 'center', col: o.signCol || P.ink, max: w * .46, w: 800 }); g.restore(); }
+    wheel(g, -w * .3, -r, r, (o.roll || 0) * d); wheel(g, w * .3, -r, r, (o.roll || 0) * d);
+    g.restore(); return { top: y + top };
+  }
   // Группа людей в ряд без слияния: list [{dx, h, ...o}] относительно x; gap: мин. зазор. Рисует от дальних (меньших) к ближним.
-  function crowd(g, x, y, list, o = {}) { list.slice().sort((a, b) => (a.h || 300) - (b.h || 300)).forEach(p => person(g, x + (p.dx || 0), y + (p.dy || 0), p.h || 300, Object.assign({ edge: o.edge }, p))); }
+  function crowd(g, x, y, list, o = {}) { o = fo(o); if (!Array.isArray(list)) return; x = N(x, 540); y = N(y, 1600); list.filter(p => p && typeof p === 'object').slice().sort((a, b) => (a.h || 300) - (b.h || 300)).forEach(p => person(g, x + (p.dx || 0), y + (p.dy || 0), p.h || 300, Object.assign({ edge: o.edge }, p))); }
 
   // Здания. x: центр, y: земля. o.col стены, o.roof, o.win (окна), o.winOn (горящие), o.lit(n) → 0…1 (n: номер окна, снизу вверх), o.build 0…1 (дом растёт по этажам).
   function windows(g, x0, y0, cols, rows, cw, ch, gx, gy, o, n0 = 0) {
+    o = fo(o); cols = N(cols, 2); rows = N(rows, 1); cw = N(cw, 40); ch = N(ch, 50); gx = N(gx, 20); gy = N(gy, 20);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const n = n0 + j * cols + i, l = o.lit ? cl(o.lit(n)) : (o.on ?? 0);
+      const n = n0 + j * cols + i, l = typeof o.lit === 'function' ? cl(+o.lit(n) || 0) : typeof o.lit === 'number' ? cl(o.lit) : o.lit ? 1 : cl(+o.on || 0);
       g.fillStyle = l > 0 ? mix(o.win || P.cream, o.winOn || P.lit, l) : (o.win || P.cream);
       rr(g, x0 + i * (cw + gx), y0 - (j + 1) * (ch + gy) + gy, cw, ch, Math.min(cw, ch) * .14); g.fill();
     }
   }
-  function tower(g, x, y, w, h, o = {}) { // многоэтажка: floors, cols окон, подъезд
+  function tower(g, x, y, w, h, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } else if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 300); h = N(h, 620); // многоэтажка: floors, cols окон, подъезд
     const fl = o.floors || Math.max(2, Math.round(h / (w * .3))), cols = o.cols || Math.max(2, Math.round(w / 110)), fh = h / fl, b = cl(o.build ?? 1);
     const vis = Math.floor(fl * b + 1e-6), part = fl * b - vis, hh = fh * (vis + part);
     g.fillStyle = o.col || P.ink; rr(g, x - w / 2, y - hh, w, hh, w * .02); g.fill();
@@ -563,7 +706,7 @@ const CREAM = (() => {
     if (o.door !== false) { g.fillStyle = o.col || P.ink; g.fillRect(x - fh * .42, y - fh * .86, fh * .84, fh * .86); g.fillStyle = o.doorCol || P.orange; rr(g, x - fh * .27, y - fh * .7, fh * .54, fh * .7, fh * .08); g.fill(); }
     return { top: y - hh, fh };
   }
-  function house(g, x, y, w, h, o = {}) { // жилой дом с двускатной крышей, 1–2 этажа (o.floors), окна, дверь
+  function house(g, x, y, w, h, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } else if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 380); h = N(h, 340); // жилой дом с двускатной крышей, 1–2 этажа (o.floors), окна, дверь
     const fl = o.floors || 1, rh = h * .34, bh = h - rh, col = o.col || P.paper;
     g.fillStyle = col; g.fillRect(x - w / 2, y - bh, w, bh);
     g.fillStyle = o.roof || P.ink; g.beginPath(); g.moveTo(x - w * .58, y - bh); g.lineTo(x, y - h); g.lineTo(x + w * .58, y - bh); g.closePath(); g.fill();
@@ -573,7 +716,7 @@ const CREAM = (() => {
     return { top: y - h };
   }
   // Магазин/кафе: витрина, полосатый тент (awning: цвет), вывеска с текстом o.sign (только из параметров), дверь.
-  function shop(g, x, y, w, h, o = {}) {
+  function shop(g, x, y, w, h, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } else if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 420); h = N(h, 420);
     const col = o.col || P.paper, aw = o.awning || P.orange, sh = h * .2;
     g.fillStyle = col; g.fillRect(x - w / 2, y - h, w, h);
     g.fillStyle = o.signBg || P.ink; g.fillRect(x - w / 2, y - h, w, sh);
@@ -587,7 +730,7 @@ const CREAM = (() => {
     return { top: y - h, win: [x - w * .19, wy + wh * .36] };
   }
   // Школа/библиотека: широкое здание, фронтон над входом, флажок, вывеска o.sign, ряды окон.
-  function school(g, x, y, w, h, o = {}) {
+  function school(g, x, y, w, h, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } else if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 600); h = N(h, 360);
     const col = o.col || P.paper; g.fillStyle = col; g.fillRect(x - w / 2, y - h, w, h);
     g.fillStyle = o.roof || P.ink; g.fillRect(x - w * .52, y - h - h * .06, w * 1.04, h * .07);
     const pw = w * .32; g.beginPath(); g.moveTo(x - pw / 2 - w * .02, y - h * .98); g.lineTo(x, y - h * 1.3); g.lineTo(x + pw / 2 + w * .02, y - h * .98); g.closePath(); g.fill();
@@ -600,7 +743,7 @@ const CREAM = (() => {
   }
 
   // Природа. tree: kind 'oak' (лиственное, по умолчанию) | 'pine' (хвойное) | 'round'; o.col крона, o.trunk, o.sway 0…1 (качание).
-  function tree(g, x, y, h, o = {}) {
+  function tree(g, x, y, h, o = {}) { if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); h = N(h, 420);
     const k = o.kind || 'oak', col = o.col || (k === 'pine' ? P.green : P.ink), tr = o.trunk || P.brown, sw = Math.sin(T * 1.6 + x * .01) * h * .012 * (o.sway ?? 1);
     if (k === 'pine') {
       g.fillStyle = tr; g.fillRect(x - h * .04, y - h * .2, h * .08, h * .2); g.fillStyle = col;
@@ -615,34 +758,34 @@ const CREAM = (() => {
     return { top: y - h };
   }
   function leaf(g, x, y, s, rot, col) { // кленовый лист: пять лопастей
-    g.save(); g.translate(x, y); g.rotate(rot); g.fillStyle = col || P.orange; g.beginPath();
+    col = hx(col); g.save(); g.translate(x, y); g.rotate(N(rot, 0)); g.fillStyle = col || P.orange; g.beginPath();
     for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i - 2) * .62, r = s * (i === 2 ? 1 : i % 2 ? .82 : .62); g.moveTo(0, 0); g.lineTo(Math.cos(a - .22) * r * .55, Math.sin(a - .22) * r * .55); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); g.lineTo(Math.cos(a + .22) * r * .55, Math.sin(a + .22) * r * .55); g.closePath(); }
     g.fill(); g.strokeStyle = col || P.orange; g.lineWidth = s * .12; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, s * .45); g.stroke(); g.restore();
   }
-  function leaves(g, t, n, o = {}) { // падающие листья в области {x0,x1,y0,y1}; o.cols, o.s, o.seed, o.speed
-    const x0 = o.x0 ?? 60, x1 = o.x1 ?? 1020, y0 = o.y0 ?? 300, y1 = o.y1 ?? 1600, cols = o.cols || [P.orange, P.yellow, P.deep];
+  function leaves(g, t, n, o = {}) { o = fo(o); // падающие листья в области {x0,x1,y0,y1}; o.cols, o.s, o.seed, o.speed
+    const x0 = o.x0 ?? 60, x1 = o.x1 ?? 1020, y0 = o.y0 ?? 300, y1 = o.y1 ?? 1600, cols = Array.isArray(o.cols) && o.cols.length ? o.cols.map(c => hx(c) || P.orange) : [P.orange, P.yellow, P.deep];
     for (let i = 0; i < n; i++) {
       const sd = (o.seed || 0) + i, sp = (o.speed || 120) * (.7 + hash(sd) * .6), L = y1 - y0, yy = y0 + ((hash(sd + 9) * L + t * sp) % L);
       leaf(g, x0 + hash(sd + 3) * (x1 - x0) + Math.sin(t * 1.7 + i) * 40, yy, (o.s || 26) * (.7 + hash(sd + 5) * .6), Math.sin(t * 2 + i) * 1.2, cols[i % cols.length]);
     }
   }
-  function grass(g, x0, x1, y, o = {}) { // травинки-дуги на линии земли
+  function grass(g, x0, x1, y, o = {}) { o = fo(o); // травинки-дуги на линии земли
     const n = o.n || Math.round((x1 - x0) / 26), hh = o.h || 40; g.strokeStyle = o.col || P.green; g.lineWidth = o.lw || 6; g.lineCap = 'round'; g.beginPath();
     for (let i = 0; i < n; i++) { const x = x0 + (i + .5) * (x1 - x0) / n, b = hh * (.6 + hash(i + 7) * .6), s = Math.sin(T * 2 + i) * 6; g.moveTo(x, y); g.quadraticCurveTo(x + s * .5, y - b * .6, x + s + (i % 2 ? 6 : -6), y - b); }
     g.stroke();
   }
-  function sun(g, x, y, r, o = {}) { // солнце; rays 0…1 (лучи-чёрточки), half: true (на горизонте, ниже y срезано)
+  function sun(g, x, y, r, o = {}) { if (r && typeof r === 'object') { o = r; r = o.r; } o = fo(o); x = N(x, 540); y = N(y, 1600); r = N(r, 90); // солнце; rays 0…1 (лучи-чёрточки), half: true (на горизонте, ниже y срезано)
     const col = o.col || P.orange; g.save();
     if (o.half) { g.beginPath(); g.rect(x - r * 2, y - r * 2, r * 4, r * 2); g.clip(); }
     circle(g, x, y, r, col);
     if (o.rays) { g.strokeStyle = col; g.lineWidth = r * .1; g.lineCap = 'round'; g.beginPath(); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + T * .2, r1 = r * 1.25, r2 = r1 + r * .35 * cl(o.rays); g.moveTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1); g.lineTo(x + Math.cos(a) * r2, y + Math.sin(a) * r2); } g.stroke(); }
     g.restore();
   }
-  function moon(g, x, y, r, o = {}) { // полумесяц (o.full: полная)
+  function moon(g, x, y, r, o = {}) { if (r && typeof r === 'object') { o = r; r = o.r; } o = fo(o); x = N(x, 540); y = N(y, 1600); r = N(r, 80); // полумесяц (o.full: полная)
     g.save(); g.fillStyle = o.col || P.cream; g.beginPath(); g.arc(x, y, r, 0, TAU);
     if (!o.full) { g.clip(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.moveTo(x + r * .45 + r * .85, y - r * .25); g.arc(x + r * .45, y - r * .25, r * .85, 0, TAU); g.fill('evenodd'); } else g.fill(); g.restore();
   }
-  function stars(g, n, o = {}) { // звёзды-крестики и точки в {x0,x1,y0,y1}; o.on(i) → 0…1 (зажигание по очереди), мерцание
+  function stars(g, n, o = {}) { o = fo(o); // звёзды-крестики и точки в {x0,x1,y0,y1}; o.on(i) → 0…1 (зажигание по очереди), мерцание
     const x0 = o.x0 ?? 60, x1 = o.x1 ?? 1020, y0 = o.y0 ?? 200, y1 = o.y1 ?? 900, col = o.col || P.cream, sd = o.seed || 1;
     g.fillStyle = col; g.strokeStyle = col; g.lineCap = 'round';
     for (let i = 0; i < n; i++) {
@@ -651,22 +794,22 @@ const CREAM = (() => {
       if (big) { g.lineWidth = s * .32; g.beginPath(); g.moveTo(x - s, y); g.lineTo(x + s, y); g.moveTo(x, y - s); g.lineTo(x, y + s); g.stroke(); } else { g.beginPath(); g.arc(x, y, s * .5, 0, TAU); g.fill(); }
     }
   }
-  function cloud(g, x, y, w, o = {}) { // плоское облако: низ ровный
+  function cloud(g, x, y, w, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 240); // плоское облако: низ ровный
     g.fillStyle = o.col || P.white; g.beginPath(); const h = w * .32;
     g.moveTo(x - w / 2 + h / 2, y); g.arc(x - w / 2 + h / 2, y - h / 2, h / 2, Math.PI / 2, Math.PI * 1.5); g.arc(x - w * .08, y - h * .75, h * .62, Math.PI, 0); g.arc(x + w * .22, y - h * .6, h * .45, Math.PI * 1.1, 0); g.arc(x + w / 2 - h / 2, y - h / 2, h / 2, -Math.PI / 2, Math.PI / 2); g.closePath(); g.fill();
   }
-  function sea(g, y, lt, o = {}) { // море от y до низа кадра (o.y1): заливка + бегущие линии волн
+  function sea(g, y, lt, o = {}) { o = fo(o); // море от y до низа кадра (o.y1): заливка + бегущие линии волн
     const col = o.col || P.sea, y1 = o.y1 ?? H + 300, amp = o.amp ?? 10, len = o.len || 260, sp = o.speed ?? 1.4;
     g.fillStyle = col; g.beginPath(); g.moveTo(-300, y1);
     for (let x = -300; x <= W + 300; x += 30) g.lineTo(x, y + amp * Math.sin(x / len * TAU - lt * sp)); g.lineTo(W + 300, y1); g.closePath(); g.fill();
     const lc = o.line || rgba(P.white, .5), n = o.lines ?? 3; g.strokeStyle = lc; g.lineWidth = o.lw || 5; g.lineCap = 'round';
     for (let i = 0; i < n; i++) { const yy = y + 70 + i * (o.gap || 90), off = hash(i + 3) * 400; g.beginPath(); for (let x = 60 + (i % 2) * 120; x < W - 60; x += 260) { const xx = ((x + off + lt * 40 * (i % 2 ? -1 : 1)) % (W + 200) + W + 200) % (W + 200) - 100; g.moveTo(xx, yy + Math.sin(lt * 2 + x) * 4); g.lineTo(xx + 90, yy + Math.sin(lt * 2 + x) * 4); } g.stroke(); }
   }
-  function hill(g, cx, y, w, h, o = {}) { g.fillStyle = o.col || P.green; g.beginPath(); g.ellipse(cx, y, w / 2, h, 0, Math.PI, TAU); g.closePath(); g.fill(); }
+  function hill(g, cx, y, w, h, o = {}) { o = fo(o); g.fillStyle = o.col || P.green; g.beginPath(); g.ellipse(cx, y, w / 2, h, 0, Math.PI, TAU); g.closePath(); g.fill(); }
 
   // Транспорт. dir 1|-1 (едет вправо/влево), roll: пройденный путь px (крутит колёса). Опора: низ колёс.
   function wheel(g, x, y, r, roll, col) { circle(g, x, y, r, col || P.ink); circle(g, x, y, r * .42, P.greyD); g.strokeStyle = P.ink; g.lineWidth = r * .14; const a = roll / r; g.beginPath(); g.moveTo(x + Math.cos(a) * r * .42, y + Math.sin(a) * r * .42); g.lineTo(x - Math.cos(a) * r * .42, y - Math.sin(a) * r * .42); g.stroke(); }
-  function car(g, x, y, w, o = {}) {
+  function car(g, x, y, w, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 420);
     const d = o.dir || 1, h = w * .42, r = w * .12, col = o.col || P.orange;
     g.save(); g.translate(x, y); g.scale(d, 1);
     g.fillStyle = col; rr(g, -w / 2, -h * .62 - r * .6, w, h * .62, h * .2); g.fill();
@@ -676,7 +819,7 @@ const CREAM = (() => {
     circle(g, w * .45, -h * .45, w * .03, P.lit);
     wheel(g, -w * .3, -r, r, (o.roll || 0) * d, P.ink); wheel(g, w * .3, -r, r, (o.roll || 0) * d, P.ink); g.restore();
   }
-  function bus(g, x, y, w, o = {}) { // автобус: o.col, o.num (номер маршрута, текст из параметров), o.people (силуэты в окнах)
+  function bus(g, x, y, w, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 600); // автобус: o.col, o.num (номер маршрута, текст из параметров), o.people (силуэты в окнах)
     const d = o.dir || 1, h = w * .4, r = w * .07, col = o.col || P.orange;
     g.save(); g.translate(x, y); g.scale(d, 1);
     g.fillStyle = col; rr(g, -w / 2, -h - r * .5, w, h, h * .16); g.fill();
@@ -688,7 +831,7 @@ const CREAM = (() => {
     if (o.num != null) { const nr = h * .16; circle(g, w * .38, wy + h * .58, nr, P.white); g.save(); g.scale(d, 1); text(g, String(o.num), d * w * .38, wy + h * .58 + nr * .45, nr * 1.25, { al: 'center', col: P.ink, w: 800 }); g.restore(); }
     wheel(g, -w * .3, -r, r, (o.roll || 0) * d); wheel(g, w * .3, -r, r, (o.roll || 0) * d); g.restore();
   }
-  function bike(g, x, y, h, o = {}) { // велосипед с человеком (h: рост; o: col рамы и все опции person; rider:false: пустой)
+  function bike(g, x, y, h, o = {}) { if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); h = N(h, 360); // велосипед с человеком (h: рост; o: col рамы и все опции person; rider:false: пустой)
     const d = o.dir || 1, r = h * .155, roll = o.roll || 0, col = o.col || P.orange;
     const rx = x - d * h * .27, fx = x + d * h * .27, wy = y - r;
     wheel(g, rx, wy, r, roll * d, P.ink); wheel(g, fx, wy, r, roll * d, P.ink);
@@ -696,9 +839,13 @@ const CREAM = (() => {
     g.beginPath(); g.moveTo(rx, wy); g.lineTo(x, wy); g.lineTo(sx, sy); g.lineTo(rx, wy); g.moveTo(x, wy); g.lineTo(fx - d * h * .05, sy - h * .02); g.lineTo(fx, wy); g.moveTo(sx, sy); g.lineTo(fx - d * h * .05, sy - h * .02); g.stroke();
     seg(g, sx - d * h * .05, sy - h * .02, sx + d * h * .05, sy - h * .02, h * .04, P.ink);
     if (o.rider !== false) person(g, sx, y + h * .02, h, Object.assign({}, o, { pose: 'ride', ph: roll / r }));
+    if (o.basket) { const bc = hx(o.basket) || P.brown, bx = fx - d * h * .06, by = sy + h * .03, bw = h * .2, bh = h * .13;
+      if (o.load !== false) pile(g, bx, by + bh * .3, bw * .8, o.load || 'apple', 3, h * .07);
+      g.fillStyle = bc; g.beginPath(); g.moveTo(bx - bw / 2, by); g.lineTo(bx + bw / 2, by); g.lineTo(bx + bw * .4, by + bh); g.lineTo(bx - bw * .4, by + bh); g.closePath(); g.fill();
+      g.strokeStyle = mix(bc, P.ink, .3); g.lineWidth = h * .008; g.beginPath(); g.moveTo(bx - bw * .45, by + bh * .4); g.lineTo(bx + bw * .45, by + bh * .4); g.stroke(); }
   }
   // Лодка/катер: o.col корпус, cabin (рубка), motor (мотор за кормой, крутится при o.v>0), crew [{...person}], wake (след, при движении).
-  function boat(g, x, y, w, o = {}) {
+  function boat(g, x, y, w, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = fo(o); x = N(x, 540); y = N(y, 1600); w = N(w, 560);
     const d = o.dir || 1, h = w * .22, col = o.col || P.ink, rock = Math.sin(T * 2.2 + x * .01) * .03;
     g.save(); g.translate(x, y); g.rotate(rock); g.scale(d, 1);
     if (o.wake) { g.strokeStyle = rgba(P.white, .6); g.lineWidth = w * .02; g.lineCap = 'round'; for (let i = 0; i < 3; i++) { const q = (T * 1.5 + i / 3) % 1; g.globalAlpha = 1 - q; g.beginPath(); g.moveTo(-w * .55 - q * w * .5, h * .05 + q * h * .3); g.lineTo(-w * .65 - q * w * .5 - w * .15, h * .05 + q * h * .3); g.stroke(); } g.globalAlpha = 1; }
@@ -710,8 +857,8 @@ const CREAM = (() => {
     g.restore();
   }
 
-  // Животные. s: длина тела. o.col, o.pose 'stand'|'walk'|'sleep' (собака/кошка), dir. Собака: рыжая через col: P.ginger.
-  function dog(g, x, y, s, o = {}) {
+  // Животные. s: длина тела. o.col, o.pose 'stand'|'walk'|'run'|'sit'|'sleep' (собака; кошка: stand|sleep), dir. Собака: рыжая через col: P.ginger.
+  function dog(g, x, y, s, o = {}) { if (s && typeof s === 'object') { o = s; s = o.s; } o = fo(o); x = N(x, 540); y = N(y, 1600); s = N(s, 200);
     const d = o.dir || 1, col = o.col || P.ginger, dk = mix(col, P.ink, .3), pose = o.pose || 'stand';
     g.save(); g.translate(x, y); g.scale(d, 1); g.lineCap = 'round';
     if (pose === 'sleep') {
@@ -721,7 +868,18 @@ const CREAM = (() => {
       g.strokeStyle = P.ink; g.lineWidth = s * .02; g.beginPath(); g.arc(s * .5, -s * .13, s * .035, .1, Math.PI - .1); g.stroke(); circle(g, s * .6, -s * .08, s * .025, P.ink);
       g.restore(); return;
     }
-    const ph = T * 9, sw = pose === 'walk' ? .4 : 0, legs = [[-s * .3, 1], [-s * .2, -1], [s * .25, -1], [s * .35, 1]];
+    if (pose === 'sit') { // сидит: задние лапы и хвост на земле, грудь и голова вверх
+      seg(g, -s * .48, -s * .04, -s * .66, -s * .02 + Math.sin(T * 8) * s * .05, s * .07, col);
+      g.fillStyle = col; g.beginPath(); g.ellipse(-s * .22, -s * .2, s * .3, s * .2, 0, 0, TAU); g.fill();
+      seg(g, -s * .12, -s * .3, s * .14, -s * .62, s * .32, col);
+      seg(g, s * .16, -s * .5, s * .18, -s * .02, s * .09, dk); seg(g, s * .26, -s * .5, s * .28, -s * .02, s * .09, col);
+      seg(g, -s * .3, -s * .03, s * .0, -s * .03, s * .1, dk);
+      circle(g, s * .24, -s * .86, s * .17, col); rr(g, s * .26, -s * .86, s * .2, s * .12, s * .05); g.fill();
+      g.fillStyle = dk; g.beginPath(); g.ellipse(s * .16, -s * .86, s * .06, s * .14, -.4, 0, TAU); g.fill();
+      circle(g, s * .46, -s * .82, s * .035, P.ink); circle(g, s * .3, -s * .91, s * .025, P.ink);
+      g.restore(); return;
+    }
+    const ph = T * (pose === 'run' ? 14 : 9), sw = pose === 'walk' ? .4 : pose === 'run' ? .6 : 0, legs = [[-s * .3, 1], [-s * .2, -1], [s * .25, -1], [s * .35, 1]];
     legs.forEach(([lx, sd]) => { const a = Math.sin(ph) * sw * sd, f = limb(lx, -s * .3, s * .3, a); seg(g, lx, -s * .3, f[0], f[1], s * .09, sd < 0 ? dk : col); });
     g.fillStyle = col; rr(g, -s * .42, -s * .58, s * .84, s * .32, s * .16); g.fill();
     seg(g, -s * .38, -s * .5, -s * .58, -s * .78 + Math.sin(T * 8) * s * .05, s * .07, col);
@@ -730,7 +888,7 @@ const CREAM = (() => {
     circle(g, s * .7, -s * .66, s * .035, P.ink); circle(g, s * .54, -s * .75, s * .025, P.ink);
     g.restore();
   }
-  function cat(g, x, y, s, o = {}) {
+  function cat(g, x, y, s, o = {}) { if (s && typeof s === 'object') { o = s; s = o.s; } o = fo(o); x = N(x, 540); y = N(y, 1600); s = N(s, 150);
     const d = o.dir || 1, col = o.col || P.ink; g.save(); g.translate(x, y); g.scale(d, 1); g.lineCap = 'round';
     if (o.pose === 'sleep') { g.fillStyle = col; g.beginPath(); g.ellipse(0, -s * .16, s * .38, s * .16, 0, Math.PI, TAU); g.lineTo(s * .38, 0); g.lineTo(-s * .38, 0); g.fill(); circle(g, s * .3, -s * .14, s * .13, col); g.restore(); return; }
     seg(g, -s * .2, -s * .3, -s * .2, 0, s * .07, col); seg(g, s * .2, -s * .3, s * .2, 0, s * .07, col);
@@ -739,7 +897,7 @@ const CREAM = (() => {
     circle(g, s * .36, -s * .62, s * .16, col); g.beginPath(); g.moveTo(s * .24, -s * .7); g.lineTo(s * .26, -s * .88); g.lineTo(s * .36, -s * .76); g.moveTo(s * .36, -s * .76); g.lineTo(s * .46, -s * .88); g.lineTo(s * .5, -s * .7); g.fill();
     circle(g, s * .42, -s * .64, s * .028, P.lit); g.restore();
   }
-  function bird(g, x, y, s, o = {}) { // чайка/птица в полёте: две дуги-крыла, взмах по времени; o.sit: сидит
+  function bird(g, x, y, s, o = {}) { if (s && typeof s === 'object') { o = s; s = o.s; } o = fo(o); x = N(x, 540); y = N(y, 1600); s = N(s, 40); // чайка/птица в полёте: две дуги-крыла, взмах по времени; o.sit: сидит
     const col = o.col || P.ink, f = Math.sin(T * (o.flap || 8) + x * .05);
     g.save(); g.strokeStyle = col; g.fillStyle = col; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = s * .12;
     if (o.sit) { g.beginPath(); g.ellipse(x, y - s * .25, s * .4, s * .22, 0, 0, TAU); g.fill(); circle(g, x + s * .32, y - s * .48, s * .15, col); g.beginPath(); g.moveTo(x + s * .45, y - s * .5); g.lineTo(x + s * .62, y - s * .45); g.lineTo(x + s * .45, y - s * .42); g.fill(); g.restore(); return; }
@@ -748,26 +906,26 @@ const CREAM = (() => {
   }
 
   // Улица. lamp: фонарь (on 0…1: плафон горит + круг света), garland: гирлянда лампочек на провисшем проводе (on(i) → 0…1), board: доска с текстом.
-  function lamp(g, x, y, h, o = {}) {
+  function lamp(g, x, y, h, o = {}) { if (h && typeof h === 'object') { o = h; h = o.h; } o = fo(o); x = N(x, 540); y = N(y, 1600); h = N(h, 440);
     const on = cl(o.on || 0), col = o.col || P.ink, lc = o.light || P.lit;
     seg(g, x, y, x, y - h * .9, h * .035, col); seg(g, x, y - h * .9, x + h * .12, y - h * .95, h * .03, col);
     if (on > 0) { g.save(); g.globalAlpha *= on * .22; circle(g, x + h * .14, y - h * .86, h * .2, lc); g.restore(); }
     g.fillStyle = col; g.beginPath(); g.moveTo(x + h * .05, y - h * .92); g.lineTo(x + h * .23, y - h * .92); g.lineTo(x + h * .19, y - h * .86); g.lineTo(x + h * .09, y - h * .86); g.fill();
     circle(g, x + h * .14, y - h * .85, h * .04, on > 0 ? mix(P.mid, lc, on) : P.mid);
   }
-  function garland(g, x0, y0, x1, y1, o = {}) {
-    const n = o.n || 9, sag = o.sag ?? 80, cols = o.cols || [P.orange, P.lit, P.white], r = o.r || 16;
+  function garland(g, x0, y0, x1, y1, o = {}) { o = fo(o);
+    const n = o.n || 9, sag = o.sag ?? 80, cols = (Array.isArray(o.cols) && o.cols.length ? o.cols.map(c => hx(c) || P.lit) : [P.orange, P.lit, P.white]), r = o.r || 16;
     const pt = u => [lerp(x0, x1, u), lerp(y0, y1, u) + sag * 4 * u * (1 - u)];
     g.strokeStyle = o.wire || P.ink; g.lineWidth = o.lw || 4; g.beginPath(); for (let i = 0; i <= 20; i++) { const p = pt(i / 20); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); } g.stroke();
     for (let i = 0; i < n; i++) { const p = pt((i + .5) / n), q = o.on ? cl(o.on(i)) : 1; circle(g, p[0], p[1] + r * .9, r, q > 0 ? mix(o.off || P.mid, cols[i % cols.length], q) : (o.off || P.mid)); }
   }
   // Доска/вывеска: o.title, o.lines ['строка' | ['слева','справа']] (только из параметров), col доски, chalk цвет мела, legs (ножки-штендер), p 0…1 (сколько строк проявилось).
-  function board(g, cx, y, w, h, o = {}) {
+  function board(g, cx, y, w, h, o = {}) { o = fo(o);
     const col = o.col || P.ink, ch = o.chalk || P.cream, x = cx - w / 2, ty = y - h, pad = w * .08;
     if (o.legs !== false) { g.strokeStyle = o.frame || P.brown; g.lineWidth = w * .03; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + w * .12, ty + h * .5); g.lineTo(x + w * .04, y + h * .25); g.moveTo(x + w * .88, ty + h * .5); g.lineTo(x + w * .96, y + h * .25); g.stroke(); }
     g.fillStyle = o.frame || P.brown; rr(g, x - w * .025, ty - w * .025, w * 1.05, h + w * .05, w * .04); g.fill();
     g.fillStyle = col; rr(g, x, ty, w, h, w * .03); g.fill();
-    const L = o.lines || [], n = L.length + (o.title ? 1 : 0), size = o.size || Math.min(h / (n + .8) * .62, w * .11), lh = size * 1.45, p = o.p ?? 1; let yy = ty + pad + size;
+    const L = Array.isArray(o.lines) ? o.lines : o.lines ? [String(o.lines)] : [], n = L.length + (o.title ? 1 : 0), size = o.size || Math.min(h / (n + .8) * .62, w * .11), lh = size * 1.45, p = o.p ?? 1; let yy = ty + pad + size;
     if (o.title) { text(g, o.title, cx, yy, size * .85, { al: 'center', col: o.titleCol || P.orange, fam: 'text', w: 700, max: w - pad * 2 }); yy += lh; }
     L.forEach((ln, i) => {
       const a = cl(p * L.length - i); if (a <= 0) { yy += lh; return; }
@@ -780,11 +938,11 @@ const CREAM = (() => {
   return {
     W, H, SAFE, P, F, TAU, SP,
     cl, pr, lerp, eo, eo5, ei, eio, eback, spring, sv, track, kf, bump, hash, rnd, rgba, mix, isDark, at,
-    begin, cuts, cam, shake, bg, field, wipe, hole, halftone, smear,
+    begin, cuts, cam, stage, cut, shake, bg, field, wipe, hole, halftone, smear,
     font, measure, fit, text, label, words, digits, odo, clock,
     rr, shadow, circle, pill, chip, dot, trail, hop, hops, knob, switchAt, toggle, notif, pulse, ping, touch, cursor, check, phone,
     ring, springCurve, graph, string, wave, ring3d, grid, status,
     person, crowd, tower, house, shop, school, windows, tree, leaf, leaves, grass, sun, moon, stars, cloud, sea, hill,
-    wheel, car, bus, bike, boat, dog, cat, bird, lamp, garland, board, seg, t: () => T
+    wheel, car, bus, bike, boat, dog, cat, bird, lamp, garland, board, seg, hx, held, produce, pile, crate, stall, van, ground, t: () => T
   };
 })();
