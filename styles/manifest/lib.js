@@ -77,7 +77,7 @@ const MANI = (() => {
   // ширина узкой строки
   function cw(g, txt, size, w = 700) { g.font = cf(size, w); return g.measureText(txt).width * SX; }
   // размер, при котором все строки влезают в maxW
-  function fit(g, rows, size, maxW = 940, w = 700) { let s = size; rows.forEach((r) => { const ww = cw(g, r, s, w); if (ww > maxW) s = s * maxW / ww; }); return Math.floor(s); }
+  function fit(g, rows, size, maxW = 940, w = 700) { rows = (Array.isArray(rows) ? rows : [rows]).map((r) => String(r == null ? '' : r)); let s = +size || 200; rows.forEach((r) => { const ww = cw(g, r, s, w); if (ww > maxW) s = s * maxW / ww; }); return Math.floor(s); }
   // УДАР СЛОВА: огромное узкое слово. Входит за 3 кадра с размытием (призраки) и лёгким сжатием 1.12 → 1, уходит резко (o.t1).
   // y = базовая линия. o: {t1, align, max, w, a}. Возвращает ширину.
   function word(g, txt, x, y, size, t, t0, col, o = {}) {
@@ -95,6 +95,7 @@ const MANI = (() => {
   }
   // несколько строк одним размером (подогнан под ширину), каждая со своим временем: rows [[txt, col, t0], ...]; cy = центр блока
   function lines(g, rows, cx, cy, size, t, o = {}) {
+    if (!Array.isArray(rows)) rows = rows == null ? [] : [[String(rows), fg(), 0]]; rows = rows.map((r) => (Array.isArray(r) ? [String(r[0] == null ? '' : r[0]), r[1] || fg(), r[2] || 0] : [String(r), fg(), 0]));
     const s = fit(g, rows.map((r) => r[0]), size, o.max || 940), lh = s * (o.lh || 0.98), h0 = cy - (rows.length - 1) * lh / 2 + s * 0.36;
     rows.forEach(([txt, col, t0], j) => word(g, txt, cx, h0 + j * lh, s, t, t0, col, { t1: o.t1, align: o.align }));
     return s;
@@ -103,6 +104,7 @@ const MANI = (() => {
   function mono(g, txt, x, y, size, col, o = {}) { g.save(); g.globalAlpha *= (o.a == null ? 1 : o.a); g.font = mf(size, o.w || 400); g.fillStyle = col; g.textAlign = o.align || 'center'; g.textBaseline = 'middle'; g.fillText(txt, x, y); g.restore(); }
   // печать моно-текста по буквам с курсором; цветная хвостовая часть: parts [[txt, col], ...]
   function typed(g, parts, x, y, size, t, t0, o = {}) {
+    if (!Array.isArray(parts)) parts = [[String(parts == null ? '' : parts), fg()]]; parts = parts.map((p) => (Array.isArray(p) ? [String(p[0] == null ? '' : p[0]), p[1] || fg()] : [String(p), fg()])); if (!parts.length) return;
     const cps = o.cps || 28; let n = Math.floor((t - t0) * cps); if (n <= 0) return;
     g.save(); g.font = mf(size, o.w || 400); g.textBaseline = 'middle';
     const full = parts.map((p) => p[0]).join(''); const tw = g.measureText(full).width;
@@ -113,6 +115,7 @@ const MANI = (() => {
   }
   // текст разрядкой (слоган): track в долях кегля
   function spaced(g, txt, x, y, size, col, o = {}) {
+    txt = String(txt == null ? '' : txt); size = +size || 46; col = col || fg();
     g.save(); g.font = `${o.w || 700} ${size}px ${o.mono ? MONO : SANS}`; g.fillStyle = col; g.textBaseline = 'middle'; g.textAlign = 'left';
     const tr = size * (o.track == null ? 0.32 : o.track); const ws = [...txt].map((ch) => g.measureText(ch).width);
     let tot = ws.reduce((a, b) => a + b, 0) + tr * (ws.length - 1); const k = Math.min(1, (o.max || 940) / tot);
@@ -176,6 +179,7 @@ const MANI = (() => {
   // ---------- деление точки и облако ----------
   // times: моменты удвоений. Возвращает текущее число точек. o {r, rot, col}
   function split(g, cx, cy, t, times, o = {}) {
+    if (!Array.isArray(times)) times = [];
     let k = 0; while (k < times.length && t >= times[k]) k++; const n = 1 << k;
     const pp = k ? sp((t - times[k - 1]) / 0.22) : 1, rot = (o.rot == null ? 0.5 : o.rot) * t;
     const dr = (m) => (o.r || 30) * Math.pow(m, -0.17), pos = (i, m) => { const a = i * 2.39996 + rot, rad = dr(m) * 2.7 * Math.sqrt(i + 0.35) * (m > 1 ? 1 : 0); return [cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]; };
@@ -206,6 +210,7 @@ const MANI = (() => {
   // ---------- чат ----------
   // пузырь: side 'r' (справа, кремовый) или 'l' (слева, тёмно-серый); x = край пузыря. Входит пружиной. Возвращает высоту.
   function bubble(g, txt, x, y, side, t, t0, o = {}) {
+    txt = String(txt == null ? '' : txt);
     const p = (t - t0) / 0.28; if (p <= 0) return 0; const size = o.size || 50, mx = o.max || 760;
     g.save(); g.font = `400 ${size}px ${SANS}`;
     const words = txt.split(' '), ls = []; let cur = '';
@@ -233,7 +238,7 @@ const MANI = (() => {
     g.fillStyle = col; g.font = cf(size, 700); g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.scale(SX, 1); g.fillText(txt, 0, size * 0.36); g.restore();
   }
   // куча штампов: list [[txt, x, y, ang, size], ...], каждый следующий через step
-  function pile(g, list, t, t0, step = 0.09, o = {}) { list.forEach((s, j) => stamp(g, s[0], s[1], s[2], s[3], s[4], t, t0 + j * step, o)); }
+  function pile(g, list, t, t0, step = 0.09, o = {}) { (Array.isArray(list) ? list : []).filter(Array.isArray).forEach((s, j) => stamp(g, s[0], s[1], s[2], s[3], s[4], t, t0 + j * step, o)); }
 
   // ---------- красное поле-созвездие ----------
   let NET = null;
@@ -298,6 +303,7 @@ const MANI = (() => {
   }
   // список фигур: ['c',x,y,r,col] ['l',[x,y,...],lw,col] ['r',x,y,w,h,rad,col] ['p',[x,y,...],col] ['s',x,y,r,a0,a1,col]; halo = кромка цвета cut
   function prims(g, L, halo, cut) {
+    if (!Array.isArray(L)) return; L = L.filter(Array.isArray);
     g.lineCap = 'round'; g.lineJoin = 'round';
     for (let pass = halo > 0 ? 0 : 1; pass < 2; pass++) {
       const e = pass ? 0 : halo;
@@ -380,7 +386,7 @@ const MANI = (() => {
     return { head: abs(hd), hand: H };
   }
   // ряд людей, не сливаются: list = [опции person, ...], центр x
-  function crowd(g, x, y, list, o = {}) { const gap = o.gap || (o.h || 300) * 0.42; list.forEach((p, j) => person(g, x + (j - (list.length - 1) / 2) * gap, y, Object.assign({ h: o.h, t: o.t, phase: j * 1.7 }, p))); }
+  function crowd(g, x, y, list, o = {}) { if (typeof list === 'number') list = Array.from({ length: Math.max(1, Math.min(12, Math.round(list))) }, () => ({})); if (!Array.isArray(list)) list = [{}]; const gap = o.gap || (o.h || 300) * 0.42; list.forEach((p, j) => person(g, x + (j - (list.length - 1) / 2) * gap, y, Object.assign({ h: o.h, t: o.t, phase: j * 1.7 }, p))); }
 
   // ЗДАНИЕ. x = центр, y = земля. o: {kind:'house'|'tower'|'shop'|'cafe'|'school', w, floors, cols, fh, col, cut, lit 0..1 (доля горящих окон, гаснут по одному), litCol,
   //   seed, p 0..1 (стройка снизу вверх), sign (текст вывески), signCol, signText, awning (цвет маркизы)}. Возвращает {x0, x1, top}.
