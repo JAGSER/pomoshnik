@@ -46,14 +46,16 @@ const ISO = (() => {
 
   // ---------- цвет ----------
   const SH = new Map();
+  // цвет не строкой '#rrggbb' (число, true, слово) не роняет ролик: число читается как 0xRRGGBB, остальное становится нейтральным серым
+  const hx = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : typeof c === 'string' && /^#[0-9a-f]{3}$/i.test(c) ? '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3] : typeof c === 'number' && c > 255 && c <= 0xFFFFFF ? '#' + ((1 << 24) | Math.round(c)).toString(16).slice(1) : '#C3C7D3';
   function shade(c, k) { // k > 0: к белому, k < 0: к чёрному
-    const key = c + k; let v = SH.get(key); if (v) return v;
+    c = hx(c); const key = c + k; let v = SH.get(key); if (v) return v;
     const n = parseInt(c.slice(1), 16); let r = n >> 16, gg = n >> 8 & 255, b = n & 255;
     if (k >= 0) { r += (255 - r) * k; gg += (255 - gg) * k; b += (255 - b) * k; } else { r *= 1 + k; gg *= 1 + k; b *= 1 + k; }
     v = '#' + ((1 << 24) | (Math.round(r) << 16) | (Math.round(gg) << 8) | Math.round(b)).toString(16).slice(1); SH.set(key, v); return v;
   }
-  const rgba = (c, a) => { const n = parseInt(c.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + cl(a) + ')'; };
-  const mix = (a, b, p) => { const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16), f = (s) => Math.round(lerp(x >> s & 255, y >> s & 255, cl(p)));
+  const rgba = (c, a) => { const n = parseInt(hx(c).slice(1), 16); return 'rgba(' + (n >> 16) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + cl(a) + ')'; };
+  const mix = (a, b, p) => { const x = parseInt(hx(a).slice(1), 16), y = parseInt(hx(b).slice(1), 16), f = (s) => Math.round(lerp(x >> s & 255, y >> s & 255, cl(p)));
     return '#' + ((1 << 24) | (f(16) << 16) | (f(8) << 8) | f(0)).toString(16).slice(1); };
 
   // ---------- текстуры (один раз, OffscreenCanvas) ----------
