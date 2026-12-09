@@ -1,174 +1,207 @@
-// «Узел: одна розетка для всего дома» в стиле TECH (техно-фильм)
+// «Переезд за один день» в стиле TECH (техно-фильм): 12 сцен за 34,5 с.
+// Сквозной герой из темы: серый кот Барсик. Земля GY=1160, сцена y 320…1160, заголовок под ней с y 1320.
 const T=TECH,C=T.C;
-const CUTS=[0,3.5,7.5,11.5,15,18.5,21.5,25];
-const MOOD=[[0,'night'],[3.5,'amber'],[7.5,'rose'],[11.5,'blue'],[15,'teal'],[18.5,'green'],[21.5,'aura']];
-const BY=800; // уровень шины и центр графики
-const TY=1300; // первая строка заголовка
+const GY=1160,TY=1320;
+const CUTS=[0,2.8,5.6,8.6,11.4,14,17,20,23,26,29,31.6,34.5];
+const MOOD=[[0,'amber'],[5.6,'rose'],[8.6,'blue'],[11.4,'aura'],[14,'blue'],[17,'green'],[20,'teal'],[23,'amber'],[26,'rose'],[29,'night']];
+const CAT='#9A9CB0',MOVER={top:'blue',bottom:'#2A3150'};
 
 function draw(t,k){const g=k.g;
   T.bg(g,t,T.moodAt(t,MOOD));
   const S=T.scene(t,CUTS);
-  T.stage(g,t,S,()=>[s0,s1,s2,s3,s4,s5,s6][S.i](g,t,S),{last:S.i===6,cy:BY});
+  T.stage(g,t,S,()=>(SC[S.i]||SC[SC.length-1])(g,t,S),{last:S.i===SC.length-1,cy:900});
+}
+// заголовок под сценой: слова снизу с размытием, уходит к концу сцены (в финале держится)
+function head(g,t,S,lines,o){T.title(g,lines,Object.assign({t,t0:S.t0+.12,t1:S.i===SC.length-1?null:S.t1,y:TY,size:84},o||{}));}
+
+// 0. Хук: большая коробка, клапаны раскрываются, из неё выглядывает кот
+function s0(g,t,S){const l=S.l,op=T.eo(T.prog(l,.35,.7)),up=T.back(T.prog(l,.6,1.05));
+  T.view(g,g=>{
+    T.stars(g,t,90,340,990,640,{n:24,seed:5,p:T.prog(l,0,1.4)});
+    T.moon(g,850,450,52,{a:.8});
+    T.ground(g,GY);
+    [[150,GY,200,160,'КНИГИ',.15],[150,GY-160,170,130,null,.3],[935,GY,200,150,'КУХНЯ',.25]].forEach(([x,y,w,h,lb,t0])=>{const p=T.eo5(T.prog(l,t0,t0+.4));
+      T.box(g,x,y-(1-p)*260,w,h,{label:lb,a:p});});
+    if(up>0)T.cat(g,545,GY-400+260-up*190,330,{c:CAT,pose:'sit',t});           // кот под коробкой, поднимается из неё
+    T.box(g,540,GY,540,400,{open:op,fa:.85,tape:'#E8D2A8'});
+  },{z:T.lerp(1.1,1,T.eo(T.prog(l,0,2.6))),fx:540,fy:900});
+  head(g,t,S,['Переезд','за один день.'],{acc:{0:0}});
 }
 
-// 0. Хук: узел-звезда раскрывает связи к приборам
-function s0(g,t,S){const l=S.l;
-  T.starGraph(g,540,BY-40,t,T.prog(l,.1,1.6),{r:300,seed:4});
-  T.spaced(g,'ДОМ · 14 ПРИБОРОВ · 9 РОЗЕТОК',540,BY+380,{size:32,align:'center',color:'dim',a:T.vis(l,1.3,S.len)});
-  T.title(g,['Сколько розеток','нужно дому?'],{t,t0:S.t0+.1,t1:S.t1,y:TY,size:84});
+// 1. Семь утра: у дома встаёт солнце, фургон подъезжает и останавливается
+function s1(g,t,S){const l=S.l,q=T.eo(T.prog(l,.1,1.5)),tx=T.lerp(1500,720,q);
+  T.view(g,g=>{
+    T.sun(g,880,T.lerp(700,470,T.eo(T.prog(l,0,2.4))),76,{t,c:'amber'});
+    T.cloud(g,250+l*16,560,240);T.cloud(g,640+l*10,640,160,{a:.7});
+    T.ground(g,GY);
+    T.tower(g,215,GY,{floors:10,cols:4,cw:56,ch:58,c:'violet',lit:T.lerp(.45,.2,T.prog(l,0,2.6)),seed:4});
+    T.tree(g,470,GY,380,{kind:'leaf',t});
+    T.lamp(g,590,GY,430,{on:1-T.prog(l,.5,1)});
+    T.truck(g,tx,GY,640,{c:'blue',label:'ПЕРЕЕЗД',t:(1500-tx)/260,lights:1});
+  },{z:T.lerp(1,1.05,S.p),fx:560,fy:900});
+  T.spaced(g,'07:00',540,400,{size:46,align:'center',color:'amber',weight:700,a:T.vis(l,.3,S.len-.1)});
+  head(g,t,S,['Семь утра.','Фургон у подъезда.']);
 }
 
-// 1. узел() и орбита из 24 приборов, счётчик
-const DEV=['свет','чайник','тёплый пол','камера','шторы','колонка'];
-function s1(g,t,S){const l=S.l,lit=T.lerp(0,24,T.eio(T.prog(l,.5,3.3)));
-  T.bus(g,540,BY,1080,BY,t,{a:T.eo(T.prog(l,.3,.8)),to:T.eo(T.prog(l,.3,1)),col:'violet'});
-  const P=T.orbit(g,540,BY,420,230,24,lit,t,{grow:T.prog(l,0,.8),rot:-Math.PI/2+.13});
-  T.plaque(g,'узел()',540,BY,{size:120,pop:T.prog(l,.05,.55),a:T.eo(T.prog(l,0,.3))});
-  // ярлык текущего прибора с тонкой связью
-  const cur=Math.floor(lit),di=Math.floor(cur/4);if(l>.6&&cur<24){const j=Math.min(23,di*4+2),q=P[j],ph=T.prog(lit,di*4+1,di*4+1.6);
-    if(q){const up=q[1]<BY,ly=q[1]+(up?-70:70);g.strokeStyle=C.amber;g.lineWidth=2.5;g.globalAlpha*=T.eo(ph);g.beginPath();g.moveTo(q[0],q[1]);g.lineTo(q[0],ly+(up?26:-26));g.stroke();
-      T.label(g,DEV[di%DEV.length],q[0],ly,{size:40,a:T.eo(ph)});g.globalAlpha=1;T.spark(g,q[0],q[1],.6);}}
-  const n=Math.min(24,Math.floor(lit));
-  const ca=T.eo(T.prog(l,.4,.8)),w1=T.spaced(g,'приборов',0,0,{size:40,measure:true}),w2=T.spaced(g,'00/24',0,0,{size:40,measure:true}),cx0=540-(w1+24+w2)/2;
-  T.spaced(g,'приборов',cx0,BY+330,{size:40,color:'mut',a:ca});
-  T.spaced(g,String(n).padStart(2,'0')+'/24',cx0+w1+24,BY+330,{size:40,color:'amber',weight:700,a:ca});
-  T.formula(g,'узел()','24 прибора',TY+20,{t,t0:S.t0+.7,t1:S.t1,size:76});
+// 2. Грузчики в синих куртках выносят коробки к фургону, камера идёт за ними
+function s2(g,t,S){const l=S.l,w=T.prog(l,0,S.len);
+  T.view(g,g=>{
+    T.cloud(g,820,420,220,{a:.6});T.flock(g,t,700,450,3,{rx:160,ry:40,s:46});
+    T.ground(g,GY,{x0:-200,x1:1300});
+    T.tower(g,90,GY,{floors:10,cols:4,cw:56,ch:58,c:'violet',lit:.25,seed:4});
+    g.beginPath();T.rr(g,150,GY-190,100,190,8);T.paint(g,'amber',{fa:.3});          // дверь подъезда
+    [[600,GY-14,150,118],[760,GY-14,150,118],[680,GY-132,150,118]].forEach(([x,y,w,h])=>T.box(g,x,y,w,h,{glow:false}));
+    T.truck(g,840,GY,600,{c:'blue',label:'ПЕРЕЕЗД',open:T.eo(T.prog(l,0,.5)),lights:.4});
+    T.person(g,T.lerp(250,520,w),GY,Object.assign({h:430,pose:'walk',item:'box',cap:'amber',t},MOVER));
+    T.person(g,T.lerp(60,330,w),GY,Object.assign({h:420,pose:'walk',item:'box',t,ph:2.1,skin:T.SKIN[2]},MOVER));
+  },{z:1.03,fx:T.lerp(470,600,T.eio(w)),fy:900,cx:540});
+  head(g,t,S,['Грузчики','в синих куртках.'],{acc:{1:1}});
 }
 
-// 2. Одна точка, любой прибор: поле ввода -> волна мощности -> картинка камеры -> лента кадров
-function s2(g,t,S){const l=S.l,ph=l<1.1?0:l<2.1?1:l<2.9?2:3;
-  T.tabs(g,['СВЕТ','ЧАЙНИК','ТЕПЛО','КАМЕРЫ'],ph,BY-300,{size:36,a:T.eo(T.prog(l,0,.4))});
-  T.bus(g,0,BY,1080,BY,t,{col:'rose',speed:160});
-  if(l<1.3){const a=1-T.eo(T.prog(l,1.05,1.3));T.input(g,540,BY,860,'включи свет на кухне',T.prog(l,.15,1),t,{size:46,a});}
-  if(l>1.05&&l<2.95){const a=T.eo(T.prog(l,1.05,1.3))*(1-T.eo(T.prog(l,2.7,2.95))),big=T.eo(T.prog(l,2.05,2.5));
-    T.wave(g,540,BY,T.lerp(780,860,big),T.lerp(150,330,big),t,{a,n:30,grow:T.prog(l,1.05,1.6),box:big<.5,c1:big>.5?C.amber:C.blue,c2:big>.5?C.rose:C.violet});
-    if(big>0)T.spaced(g,'22,5°',540,BY+250,{size:44,weight:700,align:'center',color:'amber',a:big*a});}
-  if(l>2.7){const a=T.eo(T.prog(l,2.7,3.0)),st=T.eo(T.prog(l,3.35,3.75));
-    if(st<1)T.picture(g,540-310,BY-175,620,350,t,{kind:'houses',a:a*(1-st),edge:'pink'});
-    if(st>0)T.filmstrip(g,540,BY,150,90,6,t,{kind:'houses',a:st,grow:st});}
-  T.title(g,['Одна точка.','Любой прибор.'],{t,t0:S.t0+.25,t1:S.t1,y:TY,size:84});
+// 3. Тридцать коробок встают в кузов одна за другой, счётчик равен числу коробок
+function s3(g,t,S){const l=S.l,COLS=6,ROWS=5,BW=132,BH=112,X0=540-(COLS*140-8)/2,B0=GY-40;let n=0;
+  T.view(g,g=>{
+    T.card(g,90,470,900,680,{edge:'blue',a:T.eo(T.prog(l,0,.3))});
+    for(let i=0;i<COLS*ROWS;i++){const r=Math.floor(i/COLS),c=i%COLS,t0=.15+i*.055,p=T.eo5(T.prog(l,t0,t0+.25));if(p<=0)continue;if(p>=1)n++;
+      T.box(g,X0+c*140+BW/2,B0-r*120-(1-p)*140,BW,BH,{a:p,glow:false,tape:i%7===3?'cyan':i%5===1?'pink':'#E8D2A8'});}
+  },{z:T.lerp(1.04,1,T.eo(T.prog(l,0,2.8))),fx:540,fy:800});
+  T.mono(g,String(n),540,425,{size:96,align:'center',weight:700,color:'amber'});
+  head(g,t,S,['Тридцать коробок.']);
 }
 
-// 3. Граф: комнаты-карточки -> хаб -> группы приборов
-const ROOMS=[['кухня','01','cyan',['свет','чайник','шторы']],['гостиная','02','violet',['тепло','колонка','свет']],['детская','03','amber',['ночник','камера','тепло']]];
-function s3(g,t,S){const l=S.l,YC=[BY-190,BY,BY+190],CL=170,CR=800,HX=930;
-  T.bus(g,0,BY,110,BY,t,{col:'violet'});
-  T.spark(g,110,BY,.5);
-  const hubA=T.eo(T.prog(l,.6,1));
-  ROOMS.forEach((r,i)=>{const a=T.spring(T.prog(l,.1+i*.08,.6+i*.08)),done=T.prog(l,1.9+i*.35,2.1+i*.35);
-    const P=T.link(g,[110,BY],[CL,YC[i]],T.eo(T.prog(l,0,.4+i*.08)),r[2],2.5,.9);
-    T.link(g,[CR,YC[i]],[HX-60,BY],T.eo(T.prog(l,.5,.9)),r[2],2.5,.7);
-    if(l>.8)T.flow(g,P,(l*.7+i*.3)%1,'#ffffff',.6);
-    g.save();g.translate((1-a)*40,0);
-    T.card(g,CL,YC[i]-72,CR-CL,144,{a,edge:done>0?r[2]:null,bar:[T.prog(l,.5+i*.2,2.1+i*.35),r[2]],halo:done>0?r[2]:null});
-    if(a>0){g.globalAlpha*=T.clamp(a);
-      T.mono(g,r[0],CL+26,YC[i]-14,{size:44,weight:700});
-      T.font(g,700,44,'mono');const nw=T.tw(g,r[0]);T.mono(g,'·'+r[1],CL+26+nw,YC[i]-14,{size:44,weight:700,color:r[2]});
-      // шаги сценария: текущий шаг белым
-      const step=Math.min(2,Math.floor(T.prog(l,.6+i*.1,1.9+i*.35)*3));let x=CL+26;
-      r[3].forEach((w,j)=>{T.mono(g,w,x,YC[i]+44,{size:37,color:j===step?C.ink:(j<step?C.mut:C.dim),weight:j===step?600:400});T.font(g,j===step?600:400,37,'mono');x+=T.tw(g,w)+(j<2?40:0);
-        if(j<2){g.fillStyle=C.dim;g.beginPath();g.moveTo(x-34,YC[i]+32);g.lineTo(x-24,YC[i]+38);g.lineTo(x-34,YC[i]+44);g.fill();}});
-      if(done>0)T.tag(g,'ГОТОВО',CR-24,YC[i]-30,{size:32,color:r[2],align:'right',pop:done});
-      else T.tag(g,'СЦЕНА',CR-24,YC[i]-30,{size:32,color:C.mut,align:'right',outline:true});
-      g.globalAlpha=1;}
-    g.restore();});
-  // хаб
-  g.save();g.globalAlpha*=hubA;T.card(g,HX-60,BY-48,120,96,{edge:'cyan',r:16,halo:'cyan'});T.spaced(g,'ХАБ',HX,BY+12,{size:34,weight:700,align:'center',color:'ink'});g.restore();
-  // выходы
-  const OUT=[['свет',300],['тепло',540],['камеры',780]];
-  const dp=T.eo(T.prog(l,.9,1.15));g.strokeStyle='rgba(106,111,136,.8)';g.lineWidth=2.5;g.beginPath();g.moveTo(HX,BY+48);g.lineTo(HX,BY+48+(250)*dp);g.stroke();
-  OUT.forEach(([s,x],i)=>{const p=T.eo(T.prog(l,1.1+i*.12,1.6+i*.12));T.link(g,[HX,BY+298],[x,BY+396],p,'#6a6f88',2.5,.8,true);
-    const on=T.prog(l,2.2+i*.3,2.4+i*.3);
-    T.tag(g,s,x,BY+430,{size:38,color:on>0?'cyan':C.mut,outline:on<=0,a:T.eo(T.prog(l,1.4+i*.12,1.7+i*.12)),pop:on>0?on:null,sp:2});});
-  T.title(g,['Комнаты. Сценарии.','Один граф.'],{t,t0:S.t0+.3,t1:S.t1,y:TY+110,size:80});
+// 4. Крупно: кот Барсик выглядывает из открытой коробки, грузчик показывает на него
+function s4(g,t,S){const l=S.l,up=T.back(T.prog(l,.35,.8)),z=T.lerp(1,1.45,T.eio(T.prog(l,.2,2.2)));
+  T.view(g,g=>{
+    T.ground(g,GY);
+    T.box(g,420,GY,250,200,{label:'КНИГИ'});T.box(g,420,GY-200,210,160,{glow:false});
+    T.cat(g,770,GY-290+150-up*120,330,{c:CAT,pose:'sit',t});
+    T.box(g,770,GY,400,290,{open:1,fa:.85});
+    T.person(g,150,GY,Object.assign({h:440,pose:'point',mouth:T.prog(l,.6,.9)*.7,t},MOVER));
+  },{z,fx:T.lerp(540,700,T.prog(z,1,1.45)),fy:900,cx:540,clip:[290,1240]});
+  head(g,t,S,['Кот Барсик','в коробке.'],{acc:{0:1}});
 }
 
-// 4. События в реальном времени: метки событий и стриминговая карточка
-const EV=[['ДВИЖЕНИЕ','violet',.5],['ЧАЙНИК_ВКЛ','amber',1.3],['ГОТОВО','cyan',2.3]];
-function s4(g,t,S){const l=S.l,CX0=200,CW=680;
-  const top=T.eo(T.prog(l,0,.4));
-  const P=T.link(g,[0,BY-60],[CX0+60,BY-310],1,'violet',2.5,top);
-  T.bus(g,0,BY-60,0.1,BY-60,t,{});
-  if(l>.3)T.flow(g,P,(l*.8)%1,'#ffffff',.6);
-  T.card(g,CX0+60,BY-370,CW-120,124,{a:top,edge:'violet'});
-  g.save();g.globalAlpha*=top;T.mono(g,'кухня·01',CX0+90,BY-318,{size:42,weight:700});T.mono(g,'шлёт события',CX0+90,BY-270,{size:32,color:'mut'});
-  T.tag(g,'ПОТОК',CX0+CW-90,BY-318,{size:28,color:'cyan',align:'right'});g.restore();
-  // метка события (меняется)
-  let ei=-1;EV.forEach((e,i)=>{if(l>=e[2])ei=i;});
-  g.strokeStyle='rgba(150,150,180,.35)';g.setLineDash([4,8]);g.lineWidth=2;g.beginPath();g.moveTo(540,BY-246);g.lineTo(540,BY-120);g.stroke();g.setLineDash([]);
-  if(ei>=0){const e=EV[ei];T.tag(g,e[0],540,BY-170,{size:34,color:e[1],pop:T.prog(l,e[2],e[2]+.3)});}
-  // карточка интерфейса
-  const ca=T.spring(T.prog(l,.25,.75));const Y0=BY-90;
-  T.card(g,CX0,Y0,CW,420,{a:ca});
-  if(ca>0){g.save();g.globalAlpha*=T.clamp(ca);
-    T.spaced(g,'ДОМ · сейчас',CX0+32,Y0+62,{size:32,color:'mut'});
-    // пилюля «онлайн»
-    const pw=200,px=CX0+CW-32-pw;T.rr(g,px,Y0+30,pw,46,23);g.strokeStyle=C.cyan;g.lineWidth=2;g.stroke();g.fillStyle=C.cyan;g.beginPath();g.arc(px+26,Y0+53,6,0,7);g.fill();
-    T.mono(g,'онлайн',px+46,Y0+64,{size:30,weight:700,color:'cyan'});
-    const tp=T.prog(l,.9,2.3);T.card(g,CX0+28,Y0+100,CW-56,128,{fill:'rgba(22,23,33,.9)',r:12,a:T.eo(T.prog(l,.6,.9))});
-    if(l>.8){T.font(g,500,44,'sans');const s=T.typed('Чайник закипел, 100°. Можно пить чай',tp);const L=T.wrap(g,s,CW-110);g.fillStyle=C.ink;
-      L.slice(0,2).forEach((ln,i)=>{g.fillText(ln,CX0+52,Y0+152+i*54);});const lastW=T.tw(g,L[Math.min(1,L.length-1)]||'');if(tp<1)T.caret(g,CX0+52+lastW,Y0+152+(Math.min(2,L.length)-1)*54,46,t,'violet');}
-    const r1=T.eo(T.prog(l,1.6,1.9));if(r1>0){g.globalAlpha*=r1;T.rr(g,CX0+32,Y0+262,30,30,6);g.fillStyle=C.amber;g.fill();
-      g.strokeStyle=C.dark;g.lineWidth=4;g.beginPath();g.moveTo(CX0+39,Y0+277);g.lineTo(CX0+45,Y0+284);g.lineTo(CX0+56,Y0+269);g.stroke();
-      T.mono(g,'чайник',CX0+78,Y0+288,{size:36,color:'amber',weight:600});T.mono(g,'· 1,8 кВт',CX0+218,Y0+288,{size:36,color:'mut'});g.globalAlpha=ca;}
-    const r2=T.eo(T.prog(l,2.1,2.4));if(r2>0){g.globalAlpha*=r2;T.mono(g,'утро',CX0+32,Y0+350,{size:36,weight:700});T.mono(g,'сценарий',CX0+130,Y0+350,{size:36,color:'mut'});
-      const n=Math.min(3,1+Math.floor(T.prog(l,2.2,3)*3));T.mono(g,n+'/3',CX0+CW-32,Y0+350,{size:36,color:'green',align:'right',weight:700});
-      T.progress(g,CX0+32,Y0+374,CW-64,n/3,'green');}
-    g.restore();}
-  T.title(g,['События.','Сразу на экране.'],{t,t0:S.t0+.3,t1:S.t1,y:TY+80,size:82});
+// 5. Фургон едет через весь город: дома и фонари уходят назад, впереди красная машина
+function s5(g,t,S){const l=S.l,off=l*300,bump=Math.abs(Math.sin(t*9))*3;
+  T.view(g,g=>{
+    T.cloud(g,880-l*20,420,240,{a:.6});T.cloud(g,260-l*14,520,180,{a:.5});
+    T.ground(g,GY);
+    for(let i=0;i<7;i++){const x=((i*330-off*.6)%2310+2310)%2310-260,f=6+(i*5)%6;if(x<-200||x>1280)continue;
+      T.tower(g,x,GY-40,{floors:f,cols:3,cw:56,ch:56,c:['violet','blue','cyan'][i%3],lit:.3,seed:i+2,a:.85});}
+    g.fillStyle='rgba(240,240,248,.45)';for(let k=-1;k<9;k++){const x=((k*160-off*1.8)%1600+1600)%1600-160;g.fillRect(x,GY+26,80,5);}
+    for(let k=0;k<4;k++){const x=((k*420-off*1.8)%1680+1680)%1680-200;if(x>1160)continue;T.lamp(g,x,GY,420,{on:0});}
+    T.car(g,T.lerp(1180,960,T.eo(T.prog(l,0,1.2)))+Math.sin(l*1.3)*20,GY,380,{c:'red',t:t*1.2});
+    T.truck(g,460,GY-bump,640,{c:'blue',label:'ПЕРЕЕЗД',t,lights:1});
+  },{z:T.lerp(1,1.05,S.p),fx:540,fy:900});
+  head(g,t,S,['Через весь город.']);
 }
 
-// 5. Сеть пропала: поток замер, вернулся без потерь
-function s5(g,t,S){const l=S.l,CX0=180,CW=720,Y0=BY-200,LOST=.9,BACK=1.6;
-  const lost=l>=LOST&&l<BACK,back=l>=BACK;
-  const tok=lost?1285:back?1285+Math.floor((l-BACK)*14):1270+Math.floor(l*16);
-  // метка над карточкой
-  if(lost)T.tag(g,'сеть пропала',540,Y0-60,{size:34,color:'red',outline:true,pop:T.prog(l,LOST,LOST+.3),sp:1});
-  if(back)T.tag(g,'продолжено с 1 285',540,Y0-60,{size:34,color:'cyan',outline:true,pop:T.prog(l,BACK,BACK+.3),sp:1});
-  T.card(g,CX0,Y0,CW,300,{a:T.eo(T.prog(l,0,.35)),edge:lost?'red':null});
-  T.spaced(g,'ПОТОК · хаб 02',CX0+32,Y0+60,{size:32,color:'mut'});
-  const tc=lost?'red':'green';
-  if(lost){g.fillStyle=C.red;g.fillRect(CX0+CW-262,Y0+36,8,28);g.fillRect(CX0+CW-248,Y0+36,8,28);}else{g.fillStyle=C.green;g.beginPath();g.arc(CX0+CW-244,Y0+50,6,0,7);g.fill();}
-  T.mono(g,'сек '+T.fmt(tok),CX0+CW-32,Y0+62,{size:32,color:tc,weight:700,align:'right'});
-  const s1='Свет в коридоре →',s2='выключен';T.font(g,500,46,'mono');
-  T.mono(g,T.typed(s1,T.prog(l,.1,.8)),CX0+32,Y0+150,{size:46});
-  const p2=back?T.prog(l,BACK+.1,BACK+.7):0,v2=T.typed(s2,p2);T.mono(g,v2,CX0+32,Y0+214,{size:46,color:back&&p2<1?'cyan':'ink'});
-  T.font(g,500,46,'mono');if(l>.8)T.caret(g,CX0+32+T.tw(g,v2),Y0+214,48,t,lost?'red':'green',lost?1:.99);
-  // шина-прогресс под карточкой: зелёная пройденная часть, точки впереди
-  const lit=lost?.52:back?T.lerp(.52,.8,T.eo(T.prog(l,BACK,S.len))):T.lerp(.2,.52,T.prog(l,0,LOST));
-  T.bus(g,0,Y0+400,1080,Y0+400,t,{col:lost?'#6a6f88':'green',lit,speed:lost?0:120});
-  const hx=1080*lit;if(lost){T.node(g,hx,Y0+400,'red',1,{r:10});g.strokeStyle=C.red;g.lineWidth=2.5;g.beginPath();g.arc(hx+40,Y0+400,10,0,7);g.stroke();}else T.spark(g,hx,Y0+400,.55);
-  const ok=T.prog(l,2.3,2.6);if(ok>0){const w=T.tag(g,'0 событий потеряно',575,Y0+500,{size:36,color:'green',outline:true,pop:ok,sp:1});
-    const bx=575-w/2-40;g.globalAlpha=T.eo(ok);T.rr(g,bx-18,Y0+482,36,36,7);g.fillStyle=C.green;g.fill();g.strokeStyle=C.dark;g.lineWidth=4;g.beginPath();g.moveTo(bx-9,Y0+500);g.lineTo(bx-2,Y0+507);g.lineTo(bx+10,Y0+492);g.stroke();g.globalAlpha=1;}
-  T.title(g,['Без сети.'],{t,t0:S.t0+.3,t1:S.t1,y:TY+80,size:84});
-  T.title(g,['Без потерь.'],{t,t0:S.t0+BACK+.2,t1:S.t1,y:TY+80+91,size:84});
+// 6. Мимо парка: фургон за деревьями, впереди гуляют с двумя собаками
+function s6(g,t,S){const l=S.l,w=T.prog(l,0,S.len);
+  T.view(g,g=>{
+    T.flock(g,t,560,440,4,{rx:280,ry:60,s:50});
+    T.ground(g,990,{a:.5});
+    T.truck(g,T.lerp(1350,-250,w),990,420,{c:'blue',t:t*1.3,a:.85});
+    T.tree(g,170,GY,560,{kind:'oak',t});T.tree(g,560,GY,440,{kind:'leaf',t});T.tree(g,930,GY,520,{kind:'pine',t});
+    T.ground(g,GY);T.grass(g,0,1080,GY,{t});
+    const wx=T.lerp(230,380,w),wo=T.person(g,wx,GY,{h:420,pose:'walk',top:'pink',hs:'long',t});
+    T.dog(g,wx+170,GY,200,{c:'ginger',pose:'walk',t,collar:'cyan'});
+    const mx=T.lerp(860,740,w),mo=T.person(g,mx,GY,{h:440,pose:'walk',dir:-1,top:'green',cap:'violet',t,ph:1});
+    T.dog(g,mx-160,GY,170,{c:'#ECECF4',pose:'walk',dir:-1,t:t+.3});
+    g.strokeStyle=C.cyan;g.lineWidth=2.5;g.beginPath();g.moveTo(wo.hand[0],wo.hand[1]);g.quadraticCurveTo(wx+120,GY-60,wx+170+56,GY-112);
+    g.moveTo(mo.hand[0],mo.hand[1]);g.quadraticCurveTo(mx-110,GY-50,mx-160-46,GY-95);g.stroke();
+  },{z:T.lerp(1,1.05,S.p),fx:540,fy:900});
+  head(g,t,S,['Мимо парка.','Гуляют собаки.']);
 }
 
-// 6. Финал: штрихи схлопываются в точку, аура-эллипс, слово-логотип
-function s6(g,t,S){const l=S.l,Y=BY+40;
-  T.implode(g,540,Y,T.prog(l,0,.75));
-  T.aura(g,540,Y,480,330,T.prog(l,.65,1.6),t);
-  if(l>.55&&l<.9)T.spark(g,540,Y,1.4*(1-T.prog(l,.75,.9)));
-  T.logo(g,'Узел','Дом',540,Y-50,T.prog(l,.75,1.9),{size:140});
-  T.tagline(g,'Весь дом в одной точке.',Y+120,T.eo(T.prog(l,1.6,2.1)),{size:60});
-  const a=T.eo(T.prog(l,2.2,2.6));if(a>0){g.save();g.globalAlpha=a;const w=T.tag(g,'ПРЕДЗАКАЗ',330,Y+470,{size:34,color:'amber',outline:true,align:'left'});
-    T.mono(g,'от 4 990 ₽',330+w+28,Y+482,{size:40,color:'mut'});g.restore();}
+// 7. Через мост над рекой: фургон по мосту, внизу катер с рыбаком
+function s7(g,t,S){const l=S.l,w=T.prog(l,0,S.len),tx=T.lerp(-120,820,T.eio(w)),DY=880;
+  T.view(g,g=>{
+    T.sun(g,860,540,64,{t,c:'orange'});T.flock(g,t,380,450,3,{rx:150,ry:40,s:44});
+    T.sea(g,t,1040,{h:170,c:'blue',glint:860});
+    for(let i=0;i<4;i++){const x=-60+i*400;g.beginPath();g.moveTo(x,DY+28);g.quadraticCurveTo(x+200,DY+250,x+400,DY+28);T.paint(g,'cyan',{fa:0});
+      g.beginPath();g.rect(x-14,DY+28,28,1040-DY-28);T.paint(g,'cyan',{fa:.2});}
+    g.beginPath();g.rect(-60,DY,1200,28);T.paint(g,'cyan',{fa:.35});
+    g.strokeStyle=T.hexA('cyan',.6);g.lineWidth=2;g.beginPath();g.moveTo(-60,DY-60);g.lineTo(1140,DY-60);for(let x=-40;x<1140;x+=70){g.moveTo(x,DY);g.lineTo(x,DY-60);}g.stroke();
+    T.boat(g,500+l*24,1095,300,{c:'orange',motor:true,run:.6,crew:[{top:'amber',pose:'wave'}],t});   // катер перед опорами
+    T.truck(g,tx,DY,520,{c:'blue',label:'ПЕРЕЕЗД',t:t*1.2,lights:1});
+  },{z:T.lerp(1,1.05,S.p),fx:T.lerp(480,620,T.eio(w)),fy:900,cx:540});
+  head(g,t,S,['Через мост','над рекой.']);
 }
+
+// 8. Новый дом: жёлтый, с яблоней в саду; семья машет
+function s8(g,t,S){const l=S.l,tg=T.eo(T.prog(l,.9,1.5));
+  T.view(g,g=>{
+    T.sun(g,880,430,70,{t});T.cloud(g,320,450,220,{a:.6});
+    T.ground(g,GY);T.grass(g,0,1080,GY,{t});
+    T.house(g,390,GY,520,600,{c:'yellow',roof:'orange',door:'yellow'});
+    if(tg>0)T.tree(g,870,GY,520*tg,{kind:'leaf',fruit:'red',t});
+    T.person(g,250,GY,{h:440,pose:'wave',top:'green',t});
+    T.person(g,420,GY,{h:420,pose:'wave',top:'pink',hs:'long',t:t+.4,skin:T.SKIN[1]});
+    T.person(g,580,GY,{h:440,age:'kid',pose:'cheer',top:'cyan',t});
+    T.cat(g,700,GY,150,{c:CAT,pose:'sit',t});
+  },{z:T.lerp(1,1.05,S.p),fx:540,fy:900});
+  head(g,t,S,['Жёлтый дом','с садом.'],{acc:{1:1}});
+}
+
+// 9. Соседи помогают нести коробки к дому
+function s9(g,t,S){const l=S.l,w=T.prog(l,0,S.len);
+  T.view(g,g=>{
+    T.cloud(g,260,430,220,{a:.6});T.cloud(g,620,520,160,{a:.5});T.flock(g,t,420,420,3,{rx:140,ry:40,s:44});
+    T.ground(g,GY);
+    T.house(g,880,GY,460,560,{c:'yellow',roof:'orange'});
+    [[{top:'cyan',hs:'long'},440,0],[{top:'orange',cap:'violet'},430,1.3],[{top:'violet',skin:T.SKIN[3]},420,2.6]].forEach(([o,h,ph],i)=>
+      T.person(g,T.lerp(110,300,w)+i*190,GY,Object.assign({h,pose:'walk',item:'box',t,ph},o)));
+    T.person(g,T.lerp(30,140,w),GY,{h:440,age:'kid',pose:'walk',item:'box',top:'green',t,ph:.7});
+    T.dog(g,700,GY,150,{c:'#ECECF4',pose:'sit',t});
+  },{z:T.lerp(1,1.05,S.p),fx:T.lerp(500,580,w),fy:900,cx:540});
+  head(g,t,S,['Соседи','помогают.']);
+}
+
+// 10. Вечер: зажигаются окна, фонари и гирлянда над крыльцом, проступают звёзды
+function s10(g,t,S){const l=S.l,on=T.prog(l,.5,1.5);
+  T.view(g,g=>{
+    T.stars(g,t,70,330,1010,700,{n:34,seed:9,p:T.prog(l,0,2)});T.moon(g,860,440,60);
+    T.ground(g,GY);
+    T.tree(g,130,GY,420,{kind:'pine',t,c:'teal'});
+    T.house(g,540,GY,560,620,{c:'yellow',roof:'orange',lit:on});
+    T.garland(g,240,800,840,800,{on:T.prog(l,.9,2),sag:46,n:12,t});
+    T.lamp(g,920,GY,440,{on:T.prog(l,.7,1.1)});
+    T.cat(g,700,GY,140,{c:CAT,pose:'walk',t});
+  },{z:T.lerp(1,1.06,S.p),fx:540,fy:900});
+  head(g,t,S,['Вечером','свет в окнах.']);
+}
+
+// 11. Финал: камера подъезжает к окну, на подоконнике спит кот, спокойные 2 с
+function s11(g,t,S){const l=S.l,z=T.lerp(1,1.35,T.eio(T.prog(l,0,2.2)));
+  T.view(g,g=>{
+    T.stars(g,t,70,330,1010,560,{n:24,seed:3});T.moon(g,780,440,48);
+    g.beginPath();g.rect(120,560,840,500);T.paint(g,'yellow',{fa:.1,lw:0,grad:[560,1060]});     // стена жёлтого дома
+    T.glow(g,540,800,300,'#FFB347',.35);
+    g.beginPath();T.rr(g,300,620,480,360,10);g.fillStyle=T.hexA('#FFB347',.16);g.fill();g.strokeStyle=C.yellow;g.lineWidth=3;g.stroke();
+    g.beginPath();g.moveTo(540,620);g.lineTo(540,980);g.moveTo(300,800);g.lineTo(780,800);g.strokeStyle=T.hexA('yellow',.6);g.lineWidth=2.5;g.stroke();
+    [[300,1],[780,-1]].forEach(([x,d])=>{g.beginPath();g.moveTo(x,620);g.quadraticCurveTo(x+d*70,760,x+d*30,960);g.lineTo(x,960);g.closePath();T.paint(g,'pink',{fa:.3});});
+    g.beginPath();g.rect(270,980,540,22);T.paint(g,'yellow',{fa:.35});
+    T.cat(g,560,980,280,{c:CAT,pose:'sleep',t});
+    const zz=(l*.8)%1;g.globalAlpha=T.vis(l,.8,null)*(1-zz);T.mono(g,'z',650+zz*30,900-zz*70,{size:40,color:'ink'});g.globalAlpha=1;
+  },{z,fx:540,fy:T.lerp(900,860,T.prog(z,1,1.35)),cy:900,clip:[0,1240]});
+  head(g,t,S,['Новый дом.','Кот уже спит.'],{acc:{0:1}});
+}
+
+const SC=[s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11];
 
 function sound(s){const P=(t,n,v,p)=>s.play(t,n,v,p?{pitch:p}:undefined);
   T.cutSounds(s,CUTS,{vol:.12});
-  // 0 хук: звезда раскрывается
-  P(.1,'pop_soft',.12);P(.5,'sparkle',.09);P(2.2,'tick',.08,1.2);
-  // 1 орбита: счётчик
-  P(3.6,'pop_high',.12);P(4.1,'counter',.09);P(5.9,'tick',.08,1.25);P(6.8,'tick',.08,1.4);
-  // 2 модальности
-  P(7.65,'key_soft',.09);P(8.6,'click',.1);P(9.6,'toggle_on',.1);P(10.3,'pop_soft',.1);P(10.9,'pop_double',.1);
-  // 3 граф
-  P(11.65,'wood',.1);P(12.3,'pop_high',.09);P(13.4,'woodblock',.1);P(13.75,'woodblock',.1,1.15);P(14.1,'woodblock',.1,1.3);
-  // 4 события
-  P(15.5,'pop_high',.11);P(16.3,'pop_double',.11);P(17.3,'bubble',.11);
-  // 5 сеть пропала / вернулась
-  P(18.7,'type',.08);P(19.4,'error_soft',.13);P(20.1,'toggle_on',.12);P(20.85,'success',.12);
-  // 6 финал
-  P(21.6,'magic',.16);P(22.35,'ta_da',.17);P(23.2,'pop_soft',.1);P(23.8,'success3',.12,.9);
+  P(.15,'drop',.12);P(.3,'pop_soft',.1);P(.7,'woodblock',.1);P(.95,'pop_high',.12);        // 0 коробки, кот
+  P(3.0,'drop',.08);P(4.2,'woodblock',.1,.9);                                          // 1 фургон, утро
+  P(5.75,'toggle_on',.1);P(6.4,'wood',.09);                                            // 2 двери, шаги
+  for(let i=0;i<4;i++)P(8.75+i*.45,'tick',.08,1+i*.05);P(10.5,'counter',.09);                                // 3 коробки встают
+  P(11.85,'pop_high',.12);P(12.3,'bubble',.1);                                                               // 4 кот выглянул
+  P(14.2,'drop',.08,.8);                                                                  // 5 едем
+  P(17.4,'pop_soft',.09);                                                               // 6 парк
+  P(20.3,'wood',.09);                                                                 // 7 мост
+  P(23.3,'sparkle',.1);P(24.0,'pop_high',.1);                                         // 8 дом, сад
+  P(26.4,'wood',.09);P(27.4,'woodblock',.09);                                                                // 9 соседи
+  P(29.6,'toggle_on',.1);P(30.0,'sparkle',.1);                                     // 10 свет
+  P(33.4,'success',.12);                                                           // 11 финал
 }
