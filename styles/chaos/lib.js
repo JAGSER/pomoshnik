@@ -33,10 +33,19 @@ const CHAOS = (() => {
   const rnd = n => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
   const fmt = v => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const pad = (n, l = 2) => String(Math.floor(n)).padStart(l, '0');
+  // устойчивость к аргументам режиссёра: A(o) опции-объект (true в цвете = цвет по умолчанию), NV число|функция|строка-число|true -> число, ST строка, AR массив
+  const CK = new Set(['col', 'top', 'legs', 'hair', 'hatCol', 'itemCol', 'shoe', 'roof', 'door', 'win', 'trunk', 'stripe', 'sail', 'sail2', 'col2', 'signBg', 'signCol', 'awn', 'awn2', 'table', 'cup', 'bg', 'frame', 'chalk', 'wheel', 'textCol', 'c', 'cc', 'key', 'post', 'tapeCol', 'dash']);
+  function A(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return {}; let c = null; for (const k in o) if (o[k] === true && CK.has(k)) { c = c || Object.assign({}, o); delete c[k]; } return c || o; }
+  function OPT(o) { return A(o); }
+  function NV(v, d, arg) { if (typeof v === 'function') { try { v = v(arg); } catch (e) { return d; } } if (typeof v === 'number') return isFinite(v) ? v : d; if (v === true) return 1; if (v === false) return 0; if (typeof v === 'string' && v.trim() !== '' && isFinite(+v)) return +v; return d; }
+  const ST = v => v == null ? '' : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : Array.isArray(v) ? v.join(' ') : '';
+  const AR = v => Array.isArray(v) ? v : v == null || v === false ? [] : [v];
+  const bk = k => (typeof k === 'string' && BG[k] ? k : 'ink');
 
   // ---------- сцены ----------
   // CUTS = [0, 2.6, ...] -> { i, u (секунды от начала сцены), D (длина сцены) }
   function scene(t, CUTS, dur = 1e9) {
+    t = NV(t, 0); CUTS = AR(CUTS).map(x => NV(x, 0)); if (!CUTS.length) CUTS = [0]; dur = NV(dur, 1e9);
     let i = 0; while (i < CUTS.length - 1 && t >= CUTS[i + 1]) i++;
     const t1 = i < CUTS.length - 1 ? CUTS[i + 1] : dur;
     return { i, u: t - CUTS[i], D: t1 - CUTS[i], last: i === CUTS.length - 1 };
@@ -60,9 +69,9 @@ const CHAOS = (() => {
       gr.addColorStop(0, '#BF6244'); gr.addColorStop(0.45, '#DB7352'); gr.addColorStop(1, '#B05A41');
       return gr;
     }
-    return col === 'bone' ? C.BONE : col === 'ink' ? C.INK : col === 'blue' ? C.BLUE : col;
+    return col === 'bone' ? C.BONE : col === 'ink' ? C.INK : col === 'blue' ? C.BLUE : hx(col, C.BONE);
   }
-  const colOf = (kind, which) => BG[kind || 'ink'][which];
+  const colOf = (kind, which) => BG[bk(kind)][which];
 
   // ---------- текстуры ----------
   let TX = null;
@@ -100,7 +109,7 @@ const CHAOS = (() => {
   // ---------- фон ----------
   // kind: ink | coral | paper | blue;  o: { code: прозрачность стены кода, codeLines: ['строки', ...] по теме, ghost: 'Б' гигантская тень-буква }
   function bg(g, kind, t, o = {}) {
-    const T = tex(); kind = kind || 'ink';
+    const T = tex(); kind = bk(kind); t = NV(t, 0); o = A(o);
     const f = Math.floor(t * 15); g.drawImage(T.bgc[kind], -10 + (f * 7) % 9 - 4, -10 + (f * 5) % 9 - 4);
     warm(T, T.bgc[kind]);
     if (o.ghost) {
@@ -150,7 +159,7 @@ const CHAOS = (() => {
   // ---------- строка интерфейса ----------
   // o: { kind, title, live, p (0..1), left, right, dot: false без точки }. Все тексты по теме ролика; необязательна.
   function hud(g, t, o = {}) {
-    const b = BG[o.kind || 'ink'];
+    o = A(o); t = NV(t, 0); const b = BG[bk(o.kind)]; ['title', 'live', 'left', 'right'].forEach(k => { if (o[k] != null && typeof o[k] !== 'string') { o = Object.assign({}, o); o[k] = ST(o[k]); } });
     g.save(); g.font = font('mono', 28); g.textBaseline = 'middle'; g.fillStyle = b.hud;
     g.textAlign = 'left'; g.fillText(o.title || '', 64, 196);
     g.textAlign = 'right'; g.fillText(o.live || '', 988, 196);
@@ -164,15 +173,17 @@ const CHAOS = (() => {
   }
   // маленький счётчик внизу по центру «07/16»
   function counter(g, text, kind = 'ink', y = 1640) {
-    g.save(); g.font = font('mono', 26); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = BG[kind].dim; g.fillText(text, 540, y); g.restore();
+    g.save(); g.font = font('mono', 26); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = BG[bk(kind)].dim; g.fillText(ST(text), 540, NV(y, 1640)); g.restore();
   }
 
   // ---------- камера ----------
   // после склейки кадр оседает с 1.04 до 1, дальше медленный наезд
+  // o: { push (наезд за секунду, 0.006), cx, cy (центр масштаба), z (крупный план 1…3), dx, dy (сдвиг) }
   function cam(g, u, o = {}) {
-    const s = 1 + 0.04 * (1 - eo(u / 0.32)) + (o.push != null ? o.push : 0.006) * u;
+    o = A(o); u = NV(u, 9);
+    const s = (1 + 0.04 * (1 - eo(u / 0.32)) + NV(o.push, 0.006) * u) * clamp(NV(o.z, 1), 0.5, 3);
     const cx = o.cx || 540, cy = o.cy || 960;
-    g.translate(cx, cy); g.scale(s, s); g.translate(-cx, -cy);
+    g.translate(cx + NV(o.dx, 0), cy + NV(o.dy, 0)); g.scale(s, s); g.translate(-cx, -cy);
   }
 
   // ---------- глитч ----------
@@ -200,6 +211,7 @@ const CHAOS = (() => {
   // текст с RGB-расслоением и разломом на полосы. a = 0..1 сила глитча. Возвращает ширину.
   // o: { font, sx, col, glitch, light, size, seed, align }
   function gtext(g, s, x, y, o) {
+    o = A(o); s = ST(s); if (!o.font) o = Object.assign({ font: font('cond', o.size || 100) }, o); x = NV(x, 540); y = NV(y, 960);
     const sx = o.sx || 1, align = o.align || 'center', light = !!o.light, a = o.glitch || 0, size = o.size || 100;
     const e = sprite(s, o.font, sx, o.col || 'bone', size);
     const x0 = (align === 'center' ? x - e.tw / 2 : align === 'right' ? x - e.tw : x) - e.ox, y0 = y - e.oy;
@@ -234,6 +246,7 @@ const CHAOS = (() => {
     return out;
   }
   function cut(g, u, seed = 1, kind = 'ink', dur = 0.2) {
+    u = NV(u, 9); dur = NV(dur, 0.2); kind = bk(kind); seed = NV(seed, 1);
     if (u < 0 || u > dur || !g.canvas) return;
     const a = 1 - u / dur, T = tex(), light = BG[kind].light, f = Math.floor(u * 30), cv = g.canvas;
     // полосы считаются заранее (те же формулы), чтобы снимок и тонировка делались только для нужных строк: картинка та же, работы меньше
@@ -269,7 +282,7 @@ const CHAOS = (() => {
   // ---------- типографика ----------
   // раскладка слов по строкам в пределах maxW (учитывая сжатие sx). *слово* = ключевое
   function wlay(g, text, maxW, sx = 1) {
-    let open = false;
+    let open = false; text = ST(text);
     const ws = text.split(/\s+/).filter(Boolean).map(s => { const st = s.startsWith('*'), en = /\*[,.!?:»)]*$/.test(s); const key = open || st; if (st && !en) open = true; if (en) open = false; return { s: s.replace(/\*/g, ''), key }; });
     const sp = g.measureText(' ').width * sx, lines = []; let cur = [], cw = 0;
     ws.forEach(w => { w.w = g.measureText(w.s).width * sx; if (cur.length && cw + sp + w.w > maxW) { lines.push({ ws: cur, w: cw }); cur = []; cw = 0; } cw += (cur.length ? sp : 0) + w.w; cur.push(w); });
@@ -278,6 +291,7 @@ const CHAOS = (() => {
   }
   // слова по одному (подъём 14 px + проявление 0,2 с). o: {kind:'serif'|'bold'|'mono', size, col, key, u, at, step, align, x, maxW, lh, maxLines}
   function words(g, text, x, y, o) {
+    o = A(o); text = ST(text); x = NV(x, 540); y = NV(y, 960);
     let size = o.size || 60; const kind = o.kind || 'serif', maxW = o.maxW || 960, maxL = o.maxLines || 2;
     let L;
     for (let k = 0; k < 14; k++) { g.font = font(kind, size); L = wlay(g, text, maxW); if (L.lines.length <= maxL && L.lines.every(l => l.w <= maxW)) break; size = Math.floor(size * 0.93); }
@@ -301,14 +315,19 @@ const CHAOS = (() => {
   }
   // плакат: огромные узкие заглавные строки стопкой, каждая подгоняется под ширину.
   // lines: [{ s:'Я ТВОЙ', c:'bone'|'coral'|'ink'|'blue', at:0.3, size? }], o: { y (центр), size (макс.), kind, gap (0.84), maxW, seed }
+  // lines: [{ s, c, at, size }] | ['СЛОВО', ...] | 'СЛОВО'; o.base: базовая линия последней строки (вместо центра y)
+  function plines(lines) { return AR(typeof lines === 'string' ? lines.split('|') : lines).map(l => (l && typeof l === 'object' && !Array.isArray(l) ? Object.assign({}, l, { s: ST(l.s != null ? l.s : l.text) }) : { s: ST(l) })).filter(l => l.s); }
   function poster(g, u, lines, o = {}) {
-    const maxW = o.maxW || 960, kind = o.kind || 'ink', gap = o.gap || 0.84, light = BG[kind].light;
+    o = A(o); u = NV(u, 9); lines = plines(lines);
+    const maxW = o.maxW || 960, kind = bk(o.kind), gap = o.gap || 0.84, light = BG[kind].light;
     const L = lines.map(l => {
-      let sz = l.size || o.size || 330; g.font = font('cond', sz);
+      let sz = NV(l.size, 0) || o.size || 330; g.font = font('cond', sz);
       const w = g.measureText(l.s).width * SX; if (w > maxW) sz = Math.floor(sz * maxW / w);
-      return Object.assign({ sz }, l);
+      return Object.assign({ sz }, l, { at: NV(l.at, 0) });
     });
+    if (!L.length) return { top: o.y || 960, bottom: o.y || 960 };
     const tot = L.reduce((a, l) => a + l.sz * gap, 0);
+    if (o.base != null) o = Object.assign({}, o, { y: NV(o.base, 600) - tot / 2 + L[L.length - 1].sz * 0.02 });
     let y = (o.y || 960) - tot / 2;
     L.forEach((l, i) => {
       y += l.sz * gap; const p = u - (l.at || 0);
@@ -323,25 +342,26 @@ const CHAOS = (() => {
   }
   // строка моно с печатью по буквам и блочным курсором. o: {u, at, cps, col, size, align, cursor, key:[подстрока, цвет]}
   function type(g, text, x, y, o = {}) {
+    o = A(o); text = ST(text); x = NV(x, 540); y = NV(y, 960);
     const size = o.size || 34, cps = o.cps || 28, n = Math.floor(((o.u || 0) - (o.at || 0)) * cps);
     if (n < 0) return 0;
     const s = text.slice(0, Math.min(n, text.length)), done = n >= text.length;
     g.save(); g.font = font(o.bold ? 'monob' : 'mono', size); g.textBaseline = 'middle'; g.textAlign = 'left';
     const fw = g.measureText(text).width, x0 = o.align === 'center' ? x - fw / 2 : o.align === 'right' ? x - fw : x;
-    g.fillStyle = o.col || C.DIM; g.fillText(s, x0, y);
+    g.fillStyle = hx(o.col, C.DIM); g.fillText(s, x0, y);
     const cw = g.measureText(s).width;
     if (!done || o.cursor) { if (!done || Math.floor((o.u || 0) * 2.4) % 2 === 0) { g.fillStyle = o.cc || C.CORAL; g.fillRect(x0 + cw + 4, y - size * 0.55, size * 0.5, size * 1.08); } }
     g.restore();
     return fw;
   }
   // огромное число-плакат «7.»
-  function bigNum(g, u, s, o = {}) { return poster(g, u, [{ s, c: o.c || 'coral', at: o.at || 0, size: o.size || 640 }], { y: o.y || 900, kind: o.kind, seed: 9 }); }
+  function bigNum(g, u, s, o = {}) { o = A(o); s = ST(s); return poster(g, u, [{ s, c: o.c || 'coral', at: o.at || 0, size: o.size || 640 }], { y: o.y || 900, kind: o.kind, seed: 9 }); }
 
   // ---------- элементы ----------
   // цветные плашки-токены моно со словами и числами под ними
   // items: [{ s:'ещё', c:'coral'|'blue'|'bone'|'green'|'yellow'|'lilac'|'pink', n:'31' }], o: { y, u, at, step, size }
   function tokens(g, items, o = {}) {
-    const size = o.size || 62, h = size * 1.9, gap = 18, rowH = h + 92;
+    o = A(o); items = AR(items).map(it => (it && typeof it === 'object' ? Object.assign({}, it, { s: ST(it.s) }) : { s: ST(it) })); const size = o.size || 62, h = size * 1.9, gap = 18, rowH = h + 92;
     g.save(); g.font = font('mono', size);
     const pos = []; let x = 58, y = o.y || 680;
     items.forEach((it, i) => {
@@ -353,7 +373,7 @@ const CHAOS = (() => {
       const k = (o.u || 0) - (o.at || 0) - i * (o.step || 0.14); if (k < 0) return;
       const s = 0.6 + 0.4 * spr(k / 0.9), a = cl(k / 0.08);
       g.save(); g.globalAlpha = a; g.translate(p.x + p.w / 2, p.y + h / 2); g.scale(s, s);
-      g.fillStyle = TOK[p.it.c] || p.it.c; rr(g, -p.w / 2, -h / 2, p.w, h, 14); g.fill();
+      g.fillStyle = TOK[p.it.c] || hx(p.it.c, C.T_BONE); rr(g, -p.w / 2, -h / 2, p.w, h, 14); g.fill();
       g.fillStyle = C.INK; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.label, 0, 2);
       g.restore();
       if (p.it.n != null) { g.globalAlpha = cl((k - 0.15) / 0.2); g.font = font('mono', 30); g.fillStyle = '#6E6A64'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.it.n, p.x + p.w / 2, p.y + h + 34); g.font = font('mono', size); g.globalAlpha = 1; }
@@ -363,7 +383,8 @@ const CHAOS = (() => {
   }
   // рейтинг-столбики: rows [{ s, p (0..100), c:'coral'|'blue' }], o: { y, u, at, step, x, w }
   function bars(g, rows, o = {}) {
-    const x = o.x || 64, w = o.w || 952, pmax = Math.max(...rows.map(r => r.p)), pitch = o.pitch || 118;
+    o = A(o); rows = AR(rows).map(r => (r && typeof r === 'object' ? Object.assign({}, r, { s: ST(r.s), p: NV(r.p, 0) }) : { s: ST(r), p: 0 }));
+    const x = o.x || 64, w = o.w || 952, pmax = Math.max(1e-6, ...rows.map(r => r.p)), pitch = o.pitch || 118;
     g.save(); g.textBaseline = 'middle';
     rows.forEach((r, i) => {
       const k = (o.u || 0) - (o.at || 0) - i * (o.step || 0.16); if (k < 0) return;
@@ -389,13 +410,15 @@ const CHAOS = (() => {
     return (T.stamps[key] = cv);
   }
   function stamp(g, x, y, text, u, at = 0, rot = -0.08, col = C.RED, sc = 1) {
-    const k = u - at; if (k < 0) return;
+    text = ST(text); if (!text) return; col = hx(col, C.RED); x = NV(x, 540); y = NV(y, 960); rot = NV(rot, -0.08); sc = NV(sc, 1);
+    const k = NV(u, 9) - NV(at, 0); if (k < 0) return;
     const cv = stampTex(text, col), s = sc * (1 + 0.9 * (1 - eo(k / 0.13)) - 0.06 * Math.sin(cl(k / 0.35) * Math.PI));
     g.save(); g.globalAlpha = cl(k / 0.06); g.translate(x + (k < 0.2 ? (rnd(Math.floor(k * 60)) - 0.5) * 10 : 0), y); g.rotate(rot); g.scale(s, s);
     g.drawImage(cv, -cv.width / 2, -cv.height / 2); g.restore();
   }
   // ползунок «громкость»: v 0..1
   function slider(g, x, y, w, label, v, u = 9, at = 0) {
+    x = NV(x, 64); y = NV(y, 960); w = NV(w, 952); label = ST(label); v = cl(NV(v, 0.5)); u = NV(u, 9); at = NV(at, 0);
     const a = cl((u - at) / 0.2); if (a <= 0) return;
     g.save(); g.globalAlpha = a; g.font = font('mono', 28); g.textBaseline = 'middle'; g.fillStyle = '#5E5A55';
     g.textAlign = 'left'; g.fillText(label, x, y); const lx = x + g.measureText(label).width + 40, rx = x + w - 90;
@@ -407,6 +430,7 @@ const CHAOS = (() => {
   }
   // окно-файл с печатью строк «ключ: значение». lines: [['имя','соня'], ...]
   function win(g, x, y, w, h, title, lines, o = {}) {
+    o = A(o); x = NV(x, 64); y = NV(y, 600); w = NV(w, 952); h = NV(h, 600); title = ST(title); lines = AR(lines).map(l => (Array.isArray(l) ? [ST(l[0]), ST(l[1]), l[2]] : [ST(l), '']));
     const k = (o.u || 0) - (o.at || 0); if (k < 0) return;
     const s = 0.92 + 0.08 * spr(k / 0.8), a = cl(k / 0.1);
     g.save(); g.globalAlpha = a; g.translate(x + w / 2, y + h / 2); g.scale(s, s); g.translate(-(x + w / 2), -(y + h / 2));
@@ -430,6 +454,7 @@ const CHAOS = (() => {
   }
   // карточка-уведомление (сетка карточек чата). o: { a (0..1), dead: перечёркнута, app: подпись сверху }
   function note(g, x, y, w, h, label, sub, o = {}) {
+    o = A(o); x = NV(x, 64); y = NV(y, 600); w = NV(w, 466); h = NV(h, 244); label = ST(label); sub = ST(sub);
     const a = o.a == null ? 1 : o.a; if (a <= 0) return;
     const s = 0.85 + 0.15 * a;
     g.save(); g.globalAlpha = cl(a * 1.5); g.translate(x + w / 2, y + h / 2); g.scale(s, s); g.translate(-(x + w / 2), -(y + h / 2));
@@ -444,6 +469,7 @@ const CHAOS = (() => {
   }
   // календарь-лист: коралловая шапка с месяцем, кольца, огромное число
   function calendar(g, cx, cy, mon, num, o = {}) {
+    o = A(o); cx = NV(cx, 540); cy = NV(cy, 900); mon = ST(mon); num = ST(num);
     const k = (o.u || 0) - (o.at || 0); if (k < 0) return;
     const s = (o.s || 1) * (0.7 + 0.3 * spr(k / 0.8)), w = 600, h = 470, gl = 1 - cl(k / 0.18);
     g.save(); g.globalAlpha = cl(k / 0.08); g.translate(cx + gl * (rnd(Math.floor(k * 30)) - 0.5) * 60, cy); g.scale(s, s);
@@ -457,9 +483,10 @@ const CHAOS = (() => {
   }
   // звуковая волна из вертикальных коралловых штрихов
   function wave(g, cx, cy, w, h, t, o = {}) {
+    o = A(o); cx = NV(cx, 540); cy = NV(cy, 1000); w = NV(w, 960); h = NV(h, 300); t = NV(t, 0);
     const k = (o.u || 0) - (o.at || 0); if (k < 0) return;
     const n = 150, grow = eo(k / 0.5), amp = o.amp || 1;
-    g.save(); g.fillStyle = o.col || C.CORAL;
+    g.save(); g.fillStyle = hx(o.col, C.CORAL);
     for (let i = 0; i < n; i++) {
       const p = i / (n - 1); if (p > grow) break;
       const env = Math.pow(Math.sin(Math.PI * p), 0.5);
@@ -471,6 +498,7 @@ const CHAOS = (() => {
   }
   // буквенный шторм: огромные буквы ch в случайных местах, дрожат каждые 2 кадра. Фон меняй через stormBg(u)
   function storm(g, u, ch, o = {}) {
+    o = A(o); u = NV(u, 0); ch = ST(ch) || 'А'; if (o.row != null) o = Object.assign({}, o, { row: ST(o.row) });
     const f = Math.floor(u * 15), kind = o.kind || 'paper', n = o.n || 8;
     for (let i = 0; i < n; i++) {
       const a = u - i * 0.06; if (a < 0) continue;
@@ -501,22 +529,41 @@ const CHAOS = (() => {
     lilac: '#C6A0F1', brown: '#8A5A3C', dbrown: '#5A3A28', grey: '#8E8A84', dgrey: '#3A3836', paper: '#EFEBE0', white: '#F6F3EC', sand: '#D8C49A', sea: '#3D5FA8' };
   const SKIN = ['#E8B999', '#C98E6B', '#8E5B3E', '#F1D0B6'];
   let TINT = null; // во время глитча-появления все детали красятся в цвет двойника
-  const K = c => TINT || (c == null ? '#EEE9DD' : PAL[c] || c);
-  function hex3(c) { c = PAL[c] || c; if (typeof c !== 'string' || c[0] !== '#' || c.length < 7) return null; return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); }
+  // hx: любой цвет режиссёра -> цвет canvas: имя PAL, '#hex', 'rgb(..)', число 0xRRGGBB, слово по-русски ('рыжий', 'синяя'), true/пусто -> d
+  const CWORD = [['красн', 'red'], ['оранж', 'orange'], ['желт', 'yellow'], ['зелен', 'green'], ['голуб', 'sky'], ['син', 'blue'], ['розов', 'pink'], ['рыж', 'ginger'],
+    ['коричн', 'brown'], ['бел', 'white'], ['черн', 'ink'], ['сер', 'grey'], ['кремов', 'bone'], ['морск', 'sea'], ['фиолет', 'lilac'], ['сирен', 'lilac'], ['бирюз', 'cyan'],
+    ['золот', 'gold'], ['бежев', 'sand'], ['песоч', 'sand'], ['олив', 'olive'], ['корал', 'coral'], ['бумаж', 'paper'], ['темно-син', 'navy'], ['тёмно-син', 'navy'],
+    ['black', 'ink'], ['gray', 'grey'], ['purple', 'lilac'], ['violet', 'lilac']];
+  const HXC = new Map();
+  function hx(c, d) {
+    if (c == null || c === true || c === false) return d;
+    if (typeof c === 'number') return isFinite(c) ? '#' + ((Math.round(c) >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0') : d;
+    if (typeof c === 'object') return typeof c.addColorStop === 'function' ? c : d;
+    if (typeof c !== 'string') return d;
+    if (c[0] === '#' || /^(rgba?|hsla?)\(/.test(c)) return c;
+    if (PAL[c]) return PAL[c];
+    if (HXC.has(c)) return HXC.get(c);
+    const q = c.trim().toLowerCase().replace(/ё/g, 'е'); let r = PAL[q];
+    if (!r) { const m = CWORD.find(([k]) => q.indexOf(k.replace(/ё/g, 'е')) === 0); r = m ? PAL[m[1]] : /^[0-9a-f]{6}$/.test(q) ? '#' + q : /^[a-z]+$/.test(q) ? q : d; }
+    HXC.set(c, r); return r;
+  }
+  const K = c => TINT || hx(c, '#EEE9DD');
+  function hex3(c) { c = hx(c); if (typeof c !== 'string' || c[0] !== '#') return null; if (c.length === 4) c = '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3]; if (c.length < 7) return null; return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); }
   function mix(a, b, p) { if (TINT) return TINT; const A = hex3(a), B = hex3(b); if (!A || !B) return K(a); return '#' + A.map((v, i) => Math.round(lerp(v, B[i], p)).toString(16).padStart(2, '0')).join(''); }
   const DR = Math.PI / 180, ang = (x, y, a, l) => [x + Math.sin(a * DR) * l, y + Math.cos(a * DR) * l];
   function ik(ax, ay, bx, by, l1, l2, bend) { const dx = bx - ax, dy = by - ay, d = Math.min(Math.hypot(dx, dy), l1 + l2 - 0.01), a = Math.atan2(dy, dx), c = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1), b = a + bend * Math.acos(c); return [ax + Math.cos(b) * l1, ay + Math.sin(b) * l1]; }
-  function seg(g, pts, w, col, cap = 'butt') { g.strokeStyle = K(col); g.lineWidth = w; g.lineCap = cap; g.lineJoin = 'round'; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.stroke(); }
+  function seg(g, pts, w, col, cap = 'butt') { if (!Array.isArray(pts) || pts.length < 2 || !Array.isArray(pts[0])) return; g.strokeStyle = K(col); g.lineWidth = w; g.lineCap = cap; g.lineJoin = 'round'; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.stroke(); }
   function disc(g, x, y, r, col) { g.fillStyle = K(col); g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
-  function poly(g, pts, col) { g.fillStyle = K(col); g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fill(); }
-  function box(g, x, y, w, h, col) { g.fillStyle = K(col); g.fillRect(x, y, w, h); }
+  function poly(g, pts, col) { if (!Array.isArray(pts) || pts.length < 2 || !Array.isArray(pts[0])) return; g.fillStyle = K(col); g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fill(); }
+  function box(g, x, y, w, h, col) { if (w && typeof w === 'object') return; g.fillStyle = K(col); g.fillRect(x, y, w, h); }
   // узкая надпись (вывески, номера): текст только из параметров
-  function label(g, s, x, y, w, size, col) { if (!s) return; g.save(); g.font = font('cond', size); const tw = g.measureText(s).width * SX, k = Math.min(1, w / tw); g.translate(x, y); g.scale(SX * k, k); g.fillStyle = K(col); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, 0, size * 0.04); g.restore(); }
+  function label(g, s, x, y, w, size, col) { s = ST(s); if (!s) return; w = NV(w, 300); size = NV(size, 60); g.save(); g.font = font('cond', size); const tw = g.measureText(s).width * SX, k = Math.min(1, w / tw); g.translate(x, y); g.scale(SX * k, k); g.fillStyle = K(col); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, 0, size * 0.04); g.restore(); }
 
   // Появление объекта как у слов: вспышка RGB-двойников и разлом на полосы (0,2 с), масштаб 1,07 -> 1.
   // fig(g, u, at, g => { ...рисование... }, { x, y: центр масштаба, light: светлый фон, dur })
   function fig(g, u, at, fn, o = {}) {
-    const k = u - (at || 0); if (k < 0) return;
+    if (typeof at === 'function') { o = fn; fn = at; at = 0; } if (typeof fn !== 'function') return; o = A(o);
+    const k = NV(u, 9) - NV(at, 0); if (k < 0) return;
     const cx = o.x != null ? o.x : 540, cy = o.y != null ? o.y : 960, sc = 1 + 0.07 * (1 - eo(k / 0.3)), gl = 1 - cl(k / (o.dur || 0.2));
     g.save(); g.globalAlpha *= cl(k / 0.07); g.translate(cx, cy); g.scale(sc, sc); g.translate(-cx, -cy);
     if (gl > 0.02) {
@@ -534,8 +581,8 @@ const CHAOS = (() => {
   // o: age adult|kid|old, pose stand|walk|run|wave|cheer|hold|sit|read|dance|ride, top, legs, skin (цвет или 0..3), hair, hairStyle short|long|bun|none,
   //    hat helmet|cap, hatCol, skirt (цвет|true), pack (цвет рюкзака), mouth 0..1, item book|bag|box|flower|fish|sign|fn(g,x,y), itemCol, text, ph (фаза), dir, ride {hip, feet, hand}
   const BODY = { adult: { leg: 124, torso: 108, head: 27, sh: 30, lw: 24, aw: 17 }, kid: { leg: 74, torso: 72, head: 25, sh: 21, lw: 18, aw: 13 }, old: { leg: 116, torso: 100, head: 26, sh: 29, lw: 23, aw: 16, stoop: 9 } };
-  function person(g, x, y, s = 1, o = {}) {
-    const age = o.age || 'adult', B = BODY[age] || BODY.adult, pose = o.pose || 'stand', ph = o.ph != null ? o.ph : 0, dir = o.dir || 1;
+  function person(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500);
+    const age = BODY[o.age] ? o.age : o.age === 'child' ? 'kid' : 'adult', B = BODY[age] || BODY.adult, pose = o.pose || 'stand', ph = o.ph != null ? o.ph : 0, dir = o.dir || 1;
     const skin = typeof o.skin === 'number' ? SKIN[o.skin % 4] : o.skin || SKIN[0], top = o.top || 'coral', legC = o.legs || 'dgrey', hair = o.hair || (age === 'old' ? '#D9D4CC' : 'dbrown');
     const side = /walk|run|sit|read|ride/.test(pose), th = B.leg / 2, ar = B.torso * 0.46;
     const w = Math.sin(ph * TAU * (pose === 'run' ? 1.6 : 1)), uu = Math.cos(ph * TAU * (pose === 'run' ? 1.6 : 1));
@@ -564,6 +611,8 @@ const CHAOS = (() => {
     poly(g, [[-tw / 2, tt], [tw / 2, tt], [tw / 2 + 2, 6], [-tw / 2 - 2, 6]], top);
     if (o.skirt) poly(g, [[-tw / 2, -8], [tw / 2, -8], [tw / 2 + 16, th * 1.05], [-tw / 2 - 16, th * 1.05]], o.skirt === true ? top : o.skirt);
     if (o.pack && !side) { box(g, -tw / 2 + 6, tt + 4, 9, B.torso * 0.7, o.pack); box(g, tw / 2 - 15, tt + 4, 9, B.torso * 0.7, o.pack); }
+    if (o.bib != null && o.bib !== false) { const bw = tw * (side ? 0.78 : 0.62), bh = B.torso * 0.34, by = tt + B.torso * 0.3; box(g, -bw / 2, by, bw, bh, o.bibCol || 'white'); if (o.bib !== true) { g.save(); g.scale(dir, 1); label(g, ST(o.bib), 0, by + bh / 2, bw * 0.86, bh * 0.8, 'ink'); g.restore(); } }
+    if (o.medal) { const my = tt + B.torso * 0.45; seg(g, [[-tw * 0.22, tt + 2], [0, my - 10], [tw * 0.22, tt + 2]], 5, 'coral'); disc(g, 0, my, B.torso * 0.09, o.medal === true ? 'gold' : o.medal); }
     const hy = tt - B.head - 4, hs = o.hairStyle || (age === 'old' ? 'bun' : 'short');
     box(g, -B.head * 0.32, tt - 8, B.head * 0.64, 10, skin);
     if (hs === 'long' && !o.hat) box(g, side ? -B.head * 1.05 : -B.head * 1.1, hy - 2, side ? B.head * 1.1 : B.head * 2.2, B.head * 1.65, hair);
@@ -589,18 +638,24 @@ const CHAOS = (() => {
     else if (it === 'box') box(g, x - 30, y - 30, 60, 50, c || 'brown');
     else if (it === 'flower') { seg(g, [[x, y + 10], [x, y - 50]], 4, 'dgreen'); disc(g, x, y - 56, 13, c || 'pink'); disc(g, x, y - 56, 5, 'yellow'); }
     else if (it === 'fish') fish(g, x + 30, y, 0.6, { col: c || 'grey' });
+    else if (it === 'flag') { const wv = Math.sin((o.ph || 0) * 9) * 10; seg(g, [[x, y + 16], [x, y - 120]], 5, 'dgrey'); poly(g, [[x, y - 120], [x + 82, y - 112 + wv], [x + 78, y - 66 + wv], [x, y - 72]], c || 'coral'); }
+    else if (it === 'cup') { poly(g, [[x - 16, y - 34], [x + 16, y - 34], [x + 12, y + 8], [x - 12, y + 8]], c || 'white'); box(g, x - 16, y - 34, 32, 6, 'sky'); }
     else if (it === 'sign') { seg(g, [[x, y + 20], [x, y - 70]], 6, 'brown'); box(g, x - 80, y - 150, 160, 80, c || 'bone'); label(g, o.text || '', x, y - 110, 140, 46, 'ink'); }
   }
   // n человек в ряд без наложений, разная одежда. o: pose|poses[], ages[], tops[], bg (этот цвет одежде не даётся), lt, t0 (появляются по одному), stag, dir, each(i) -> доп. параметры
   const CLOTH = ['coral', 'blue', 'yellow', 'bone', 'green', 'lilac', 'pink', 'orange'];
+  const EACH = (e, i) => typeof e === 'function' ? A(e(i)) : Array.isArray(e) ? A(e[i % e.length]) : A(e);
   function crowd(g, x0, x1, y, n, s = 1, o = {}) {
-    const out = [], tops = (o.tops || CLOTH).filter(c => K(c) !== K(o.bg)), lt = o.lt != null ? o.lt : 99, t0 = o.t0 || 0, stag = o.stag != null ? o.stag : 0.07;
+    if (n && typeof n === 'object') { o = n; n = o.n; s = o.s; } else if (s && typeof s === 'object') { o = s; s = 1; } o = A(o);
+    x0 = NV(x0, 240); x1 = NV(x1, 840); y = NV(y, 1500); n = clamp(Math.round(NV(n, 3)), 0, 40); s = NV(s, 1);
+    if (o.tops != null || o.poses != null || o.ages != null || o.lt != null || o.t0 != null) o = Object.assign({}, o, { tops: o.tops != null ? AR(o.tops) : null, poses: o.poses != null ? AR(o.poses) : null, ages: o.ages != null ? AR(o.ages) : null, lt: o.lt != null ? NV(o.lt, 99) : null, t0: NV(o.t0, 0) });
+    const out = [], tops = ((o.tops && o.tops.length ? o.tops : null) || CLOTH).filter(c => K(c) !== K(o.bg)), lt = o.lt != null ? o.lt : 99, t0 = o.t0 || 0, stag = o.stag != null ? o.stag : 0.07;
     for (let i = 0; i < n; i++) {
       const px = n === 1 ? (x0 + x1) / 2 : lerp(x0, x1, i / (n - 1)), tt = lt - t0 - i * stag; if (tt < 0) continue;
-      const e = 0.6 + 0.4 * spr(tt / 0.6), age = o.ages ? o.ages[i % o.ages.length] : 'adult';
-      const op = Object.assign({ age, pose: o.poses ? o.poses[i % o.poses.length] : o.pose || 'stand', top: tops[(i * 3 + (o.seed || 0)) % tops.length],
+      const e = 0.6 + 0.4 * spr(tt / 0.6), age = o.ages && o.ages.length ? o.ages[i % o.ages.length] : 'adult';
+      const op = Object.assign({ age, pose: o.poses && o.poses.length ? o.poses[i % o.poses.length] : o.pose || 'stand', top: tops[(i * 3 + (o.seed || 0)) % tops.length],
         legs: i % 2 ? 'dgrey' : 'navy', skin: (i + (o.seed || 0)) % 4, hair: i % 3 === 1 ? 'brown' : i % 4 === 2 ? 'gold' : 'dbrown', hairStyle: i % 2 ? 'long' : 'short',
-        ph: lt + i * 0.23, dir: o.dir || 1 }, o.each ? o.each(i) : {});
+        ph: lt + i * 0.23, dir: o.dir || 1 }, o.each ? EACH(o.each, i) : {});
       g.save(); g.globalAlpha *= cl(tt / 0.08); out.push(person(g, px, y, s * e, op)); g.restore();
     }
     return out;
@@ -608,15 +663,15 @@ const CHAOS = (() => {
 
   // ЗДАНИЯ. x: центр, y: земля. lit 0..1: доля горящих окон (гаснут по одному).
   const winOn = (i, lit, seed) => rnd(i * 7.13 + seed) < lit;
-  function house(g, x, y, w = 300, h = 240, o = {}) {
-    const col = o.col || 'bone', lit = o.lit || 0;
+  function house(g, x, y, w = 300, h = 240, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 300); h = NV(h, 240); x = NV(x, 540); y = NV(y, 1500);
+    const col = o.col || 'bone', lit = NV(o.lit, 0, o.lt);
     box(g, x - w / 2, y - h, w, h, col); poly(g, [[x - w / 2 - 20, y - h], [x, y - h - w * 0.4], [x + w / 2 + 20, y - h]], o.roof || 'coral');
     box(g, x + w * 0.1, y - h * 0.48, w * 0.2, h * 0.48, o.door || 'ink');
     [[-0.3, 0.8], [-0.3, 0.42], [0.3, 0.82]].slice(0, h > 200 ? 3 : 2).forEach(([fx, fy], i) => box(g, x + fx * w - w * 0.1, y - h * fy, w * 0.2, w * 0.17, winOn(i, lit, o.seed || 1) ? (o.on || 'yellow') : (o.win || mix(col, '#121212', 0.45))));
   }
   // многоэтажка: floors x cols окон; p 0..1: растёт снизу вверх по этажу (стройка); slab: цвет плит перекрытия
-  function tower(g, x, y, w = 340, h = 620, o = {}) {
-    const col = o.col || 'bone', fl = o.floors || Math.max(2, Math.round(h / 110)), nc = o.cols || Math.max(2, Math.round(w / 85)), p = o.p != null ? o.p : 1, lit = o.lit || 0;
+  function tower(g, x, y, w = 340, h = 620, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 340); h = NV(h, 620); x = NV(x, 540); y = NV(y, 1500);
+    const col = o.col || 'bone', fl = clamp(Math.round(NV(o.floors, 0)), 0, 60) || Math.max(2, Math.round(h / 110)), nc = clamp(Math.round(NV(o.cols, 0)), 0, 20) || Math.max(2, Math.round(w / 85)), p = NV(o.p, 1, o.lt), lit = NV(o.lit, 0, o.lt);
     const fh = h / fl, shown = fl * cl(p), win = o.win || mix(col, '#121212', 0.5), on = o.on || 'yellow';
     for (let f = 0; f < Math.ceil(shown); f++) {
       const k = cl(shown - f), yy = y - (f + 1) * fh - (1 - eo(k)) * 140;
@@ -628,7 +683,7 @@ const CHAOS = (() => {
   }
   function awning(g, x0, x1, y, h, c1, c2, n) { const sw = (x1 - x0) / n; for (let i = 0; i < n; i++) poly(g, [[x0 + i * sw, y], [x0 + (i + 1) * sw, y], [x0 + (i + 1) * sw, y + h], [x0 + (i + 0.5) * sw, y + h + sw * 0.35], [x0 + i * sw, y + h]], i % 2 ? c2 : c1); }
   // магазин: вывеска sign (текст), навес в полоску awn/awn2, витрина, дверь
-  function shop(g, x, y, w = 420, h = 360, o = {}) {
+  function shop(g, x, y, w = 420, h = 360, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 420); h = NV(h, 360); x = NV(x, 540); y = NV(y, 1500);
     const col = o.col || 'bone';
     box(g, x - w / 2, y - h, w, h, col); box(g, x - w / 2 - 10, y - h - 14, w + 20, 14, mix(col, '#121212', 0.4));
     if (o.sign != null) { box(g, x - w * 0.42, y - h + 16, w * 0.84, h * 0.2, o.signBg || 'ink'); label(g, o.sign, x, y - h + 16 + h * 0.1, w * 0.76, h * 0.16, o.signCol || 'bone'); }
@@ -636,13 +691,13 @@ const CHAOS = (() => {
     box(g, x - w * 0.42, y - h * 0.48, w * 0.5, h * 0.36, o.win || 'sky'); box(g, x + w * 0.16, y - h * 0.5, w * 0.24, h * 0.5, o.door || 'ink');
   }
   // кафе: магазин + столик с чашкой у входа
-  function cafe(g, x, y, w = 460, h = 360, o = {}) {
+  function cafe(g, x, y, w = 460, h = 360, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 460); h = NV(h, 360); x = NV(x, 540); y = NV(y, 1500);
     shop(g, x, y, w, h, o); const tx = x + w / 2 + 70;
     box(g, tx - 50, y - 92, 100, 10, o.table || 'ink'); box(g, tx - 4, y - 84, 8, 84, o.table || 'ink'); box(g, tx - 16, y - 118, 26, 26, o.cup || 'white');
   }
   // школа: два этажа окон, флаг, вывеска sign (текст)
-  function school(g, x, y, w = 640, h = 380, o = {}) {
-    const col = o.col || 'sand', lit = o.lit || 0;
+  function school(g, x, y, w = 640, h = 380, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 640); h = NV(h, 380); x = NV(x, 540); y = NV(y, 1500);
+    const col = o.col || 'sand', lit = NV(o.lit, 0, o.lt);
     box(g, x - w / 2, y - h, w, h, col); box(g, x - w * 0.16, y - h - 70, w * 0.32, 70, col); poly(g, [[x - w * 0.2, y - h - 70], [x, y - h - 140], [x + w * 0.2, y - h - 70]], o.roof || 'coral');
     for (let r = 0; r < 2; r++) for (let c = 0; c < 6; c++) if (!(r === 1 && (c === 2 || c === 3))) box(g, x - w / 2 + 30 + c * (w - 60) / 6, y - h + 40 + r * h * 0.42, (w - 60) / 6 - 26, h * 0.24, winOn(r * 6 + c, lit, 5) ? 'yellow' : mix(col, '#121212', 0.45));
     box(g, x - w * 0.08, y - h * 0.38, w * 0.16, h * 0.38, o.door || 'ink');
@@ -652,7 +707,7 @@ const CHAOS = (() => {
 
   // ПРИРОДА. tree: kind oak (гранёная крона) | round | pine; s=1 ≈ 380 px; col крона, trunk ствол; lt: качание
   function crownPts(cx, cy, r, n, seed, ry = 1) { const p = []; for (let i = 0; i < n; i++) { const a = i / n * TAU, rr0 = r * (0.78 + 0.3 * rnd(seed + i * 1.7)); p.push([cx + Math.cos(a) * rr0, cy + Math.sin(a) * rr0 * ry]); } return p; }
-  function tree(g, x, y, s = 1, o = {}) {
+  function tree(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500);
     const kind = o.kind || 'oak', col = o.col || 'green', sw = Math.sin((o.lt || 0) * 1.6 + x * 0.01) * 3;
     g.save(); g.translate(x, y); g.scale(s, s);
     if (kind === 'pine') { box(g, -12, -60, 24, 60, o.trunk || 'brown'); for (let i = 0; i < 3; i++) poly(g, [[-120 + i * 26, -50 - i * 95], [sw * (i + 1), -210 - i * 95], [120 - i * 26, -50 - i * 95]], i % 2 ? mix(col, '#121212', 0.15) : col); }
@@ -664,56 +719,56 @@ const CHAOS = (() => {
     }
     g.restore();
   }
-  function grass(g, x0, x1, y, o = {}) { const h = o.h || 34, st = o.step || 22, lt = o.lt || 0; g.fillStyle = K(o.col || 'dgreen'); g.beginPath(); g.moveTo(x0, y);
+  function grass(g, x0, x1, y, o = {}) { o = A(o); x0 = NV(x0, 0); x1 = NV(x1, W); y = NV(y, 1500); const h = o.h || 34, st = o.step || 22, lt = o.lt || 0; g.fillStyle = K(o.col || 'dgreen'); g.beginPath(); g.moveTo(x0, y);
     for (let x = x0, i = 0; x < x1; x += st, i++) { g.lineTo(x + st * 0.5 + Math.sin(lt * 2 + i) * 3, y - h * (0.6 + 0.4 * rnd(i))); g.lineTo(x + st, y); } g.closePath(); g.fill(); }
   // лист: kind maple (кленовый, острый) | oval
-  function leaf(g, x, y, r, o = {}) { g.save(); g.translate(x, y); g.rotate(o.rot || 0);
+  function leaf(g, x, y, r, o = {}) { o = A(o); r = NV(r, 30); x = NV(x, 540); y = NV(y, 960); g.save(); g.translate(x, y); g.rotate(o.rot || 0);
     if (o.kind === 'oval') { g.fillStyle = K(o.col || 'green'); g.beginPath(); g.ellipse(0, 0, r * 0.5, r, 0, 0, TAU); g.fill(); }
     else { const p = []; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i / 10 * TAU, rr0 = i % 2 ? r * 0.45 : r * (i === 0 ? 1.1 : 0.9); p.push([Math.cos(a) * rr0, Math.sin(a) * rr0]); } poly(g, p, o.col || 'orange'); seg(g, [[0, 0], [0, r * 0.9]], 3, mix(o.col || 'orange', '#121212', 0.3)); }
     g.restore(); }
   // листопад в области: n листьев, цвета cols
-  function leaves(g, lt, o = {}) { const x0 = o.x0 || 0, x1 = o.x1 || W, y0 = o.y0 || 400, y1 = o.y1 || 1600, n = o.n || 14, cols = o.cols || ['orange', 'coral', 'yellow', 'ginger'];
+  function leaves(g, lt, o = {}) { if (lt && typeof lt === 'object') { o = lt; lt = o.lt; } o = A(o); lt = NV(lt, 0); if (o.cols) o = Object.assign({}, o, { cols: AR(o.cols) }); const x0 = o.x0 || 0, x1 = o.x1 || W, y0 = o.y0 || 400, y1 = o.y1 || 1600, n = o.n || 14, cols = o.cols || ['orange', 'coral', 'yellow', 'ginger'];
     for (let i = 0; i < n; i++) { const sp = 90 + rnd(i * 3.3) * 80, yy = y0 + ((rnd(i * 1.9) * (y1 - y0) + lt * sp) % (y1 - y0)), xx = x0 + rnd(i * 5.1) * (x1 - x0) + Math.sin(lt * 1.5 + i) * 30;
       leaf(g, xx, yy, 18 + rnd(i * 2.7) * 14, { col: cols[i % cols.length], rot: lt * (rnd(i) - 0.5) * 3 + i }); } }
-  function hill(g, x, y, w, h, o = {}) { g.fillStyle = K(o.col || 'olive'); g.beginPath(); g.moveTo(x - w / 2, y); g.quadraticCurveTo(x, y - h * 2, x + w / 2, y); g.closePath(); g.fill(); }
+  function hill(g, x, y, w, h, o = {}) { o = A(o); x = NV(x, 540); y = NV(y, 1500); w = NV(w, 800); h = NV(h, 200); g.fillStyle = K(o.col || 'olive'); g.beginPath(); g.moveTo(x - w / 2, y); g.quadraticCurveTo(x, y - h * 2, x + w / 2, y); g.closePath(); g.fill(); }
 
   // НЕБО И ВОДА. sun: col, rays (число лучей, 0 без), lt; горизонт режет круг, если cut: y горизонта
-  function sun(g, x, y, r, o = {}) { const col = o.col || 'yellow', n = o.rays != null ? o.rays : 0, a0 = (o.lt || 0) * 0.3;
+  function sun(g, x, y, r, o = {}) { if (r && typeof r === 'object') { o = r; r = o.r; } o = A(o); x = NV(x, 540); y = NV(y, 900); r = NV(r, 120); if (o.rays != null) o = Object.assign({}, o, { rays: Math.round(NV(o.rays, 0)) }); const col = o.col || 'yellow', n = o.rays != null ? o.rays : 0, a0 = (o.lt || 0) * 0.3;
     g.save(); if (o.cut != null) { g.beginPath(); g.rect(-200, -200, W + 400, o.cut + 200); g.clip(); }
     for (let i = 0; i < n; i++) { const a = a0 + i / n * TAU; poly(g, [ang(x, y, a / DR - 3, r * 1.2), ang(x, y, a / DR, r * 1.55), ang(x, y, a / DR + 3, r * 1.2)].map(p => p), col); }
     disc(g, x, y, r, col); if (o.stripes) for (let i = 0; i < 4; i++) box(g, x - r, y + r * (0.15 + i * 0.2), r * 2, 4 + i * 3, o.stripes);
     g.restore(); }
-  function moon(g, x, y, r, o = {}) { disc(g, x, y, r, o.col || 'bone'); if (!o.full) disc(g, x + r * 0.45, y - r * 0.3, r * 0.86, o.bg || '#070707'); }
+  function moon(g, x, y, r, o = {}) { if (r && typeof r === 'object') { o = r; r = o.r; } o = A(o); x = NV(x, 800); y = NV(y, 800); r = NV(r, 90); disc(g, x, y, r, o.col || 'bone'); if (!o.full) disc(g, x + r * 0.45, y - r * 0.3, r * 0.86, o.bg || '#070707'); }
   // звёзды в области: p 0..1 зажигаются по одной, мерцают
-  function stars(g, o = {}) { const n = o.n || 40, x0 = o.x0 || 40, x1 = o.x1 || 1040, y0 = o.y0 || 320, y1 = o.y1 || 900, p = o.p != null ? o.p : 1, lt = o.lt || 0, sd = o.seed || 1;
+  function stars(g, o = {}) { o = A(o); if (o.p != null) o = Object.assign({}, o, { p: NV(o.p, 1, o.lt) }); const n = o.n || 40, x0 = o.x0 || 40, x1 = o.x1 || 1040, y0 = o.y0 || 320, y1 = o.y1 || 900, p = o.p != null ? o.p : 1, lt = o.lt || 0, sd = o.seed || 1;
     for (let i = 0; i < n; i++) { if (rnd(i * 4.1 + sd) > p) continue; const xx = x0 + rnd(i * 1.3 + sd) * (x1 - x0), yy = y0 + rnd(i * 2.9 + sd) * (y1 - y0), r = 3 + rnd(i * 7.7) * 7, tw = 0.6 + 0.4 * Math.sin(lt * 3 + i * 1.9);
       g.save(); g.globalAlpha *= tw; poly(g, [[xx, yy - r * 1.8], [xx + r * 0.4, yy - r * 0.4], [xx + r * 1.8, yy], [xx + r * 0.4, yy + r * 0.4], [xx, yy + r * 1.8], [xx - r * 0.4, yy + r * 0.4], [xx - r * 1.8, yy], [xx - r * 0.4, yy - r * 0.4]], o.col || 'bone'); g.restore(); } }
   // облако: стопка плоских полос; drift px/с
-  function cloud(g, x, y, s = 1, o = {}) { const dx = (o.lt || 0) * (o.drift || 0), col = o.col || 'bone';
+  function cloud(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const dx = (o.lt || 0) * (o.drift || 0), col = o.col || 'bone';
     g.save(); g.translate(x + dx, y); g.scale(s, s); box(g, -150, -20, 300, 40, col); box(g, -90, -60, 170, 42, col); box(g, -40, -92, 80, 34, col); g.restore(); }
   // море от y вниз до y1: волнистый край, полосы волн col2 бегут
-  function sea(g, y, o = {}) { const col = o.col || 'sea', c2 = o.col2 || mix(col, '#FFFFFF', 0.25), lt = o.lt || 0, amp = o.amp != null ? o.amp : 10, y1 = o.y1 || H;
+  function sea(g, y, o = {}) { if (y && typeof y === 'object') { o = y; y = o.y; } o = A(o); y = NV(y, 1300); if (o.amp != null) o = Object.assign({}, o, { amp: NV(o.amp, 10) }); const col = o.col || 'sea', c2 = o.col2 || mix(col, '#FFFFFF', 0.25), lt = o.lt || 0, amp = o.amp != null ? o.amp : 10, y1 = o.y1 || H;
     g.fillStyle = K(col); g.beginPath(); g.moveTo(-10, y1); for (let x = -10; x <= W + 10; x += 30) g.lineTo(x, y + Math.sin(x * 0.02 + lt * 2) * amp); g.lineTo(W + 10, y1); g.closePath(); g.fill();
     const nl = o.lines != null ? o.lines : 6; for (let i = 0; i < nl; i++) { const yy = y + 40 + i * (y1 - y - 40) / Math.max(1, nl), off = (lt * (40 + i * 12) + i * 137) % 260;
       for (let x = -260 + off; x < W; x += 260) box(g, x, yy, 70 + (i % 3) * 30, 6, c2); } }
 
   // ТРАНСПОРТ (lt крутит колёса). car ≈ 300 px, bus ≈ 540 px.
   function wheel(g, x, y, r, a, tc) { disc(g, x, y, r, tc || 'dgrey'); disc(g, x, y, r * 0.45, 'grey'); seg(g, [[x + Math.cos(a) * r * 0.42, y + Math.sin(a) * r * 0.42], [x - Math.cos(a) * r * 0.42, y - Math.sin(a) * r * 0.42]], 4, 'ink'); }
-  function car(g, x, y, s = 1, o = {}) { const col = o.col || 'coral', a = (o.lt || 0) * 9;
+  function car(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'coral', a = (o.lt || 0) * 9;
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     poly(g, [[-150, -34], [-150, -92], [-80, -96], [-50, -146], [60, -146], [100, -96], [150, -84], [150, -34]], col);
     box(g, -40, -136, 44, 38, o.win || 'sky'); box(g, 12, -136, 40, 38, o.win || 'sky'); box(g, 136, -82, 14, 12, 'yellow');
     wheel(g, -88, -32, 32, a); wheel(g, 92, -32, 32, a); g.restore(); }
   // автобус: num номер маршрута (текст), faces true: головы пассажиров в окнах
-  function bus(g, x, y, s = 1, o = {}) { const col = o.col || 'blue', a = (o.lt || 0) * 9;
+  function bus(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'blue', a = (o.lt || 0) * 9;
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     poly(g, [[-270, -40], [-270, -300], [250, -300], [270, -270], [270, -40]], col); box(g, -270, -96, 540, 10, mix(col, '#121212', 0.3));
     for (let i = 0; i < 5; i++) { box(g, -250 + i * 92, -270, 78, 92, o.win || 'sky'); if (o.faces) disc(g, -211 + i * 92, -205, 18, SKIN[i % 4]); }
     box(g, 196, -270, 58, 220, o.win || 'sky');
-    if (o.num != null) { box(g, -250, -330, 110, 70, 'ink'); label(g, String(o.num), -195, -295, 90, 60, 'bone'); }
+    if (o.num != null) { box(g, -250, -330, 110, 70, 'ink'); g.save(); g.translate(-195, -295); g.scale(o.dir === -1 ? -1 : 1, 1); label(g, ST(o.num), 0, 0, 90, 60, 'bone'); g.restore(); }
     box(g, 258, -90, 12, 16, 'yellow'); wheel(g, -170, -40, 40, a); wheel(g, 170, -40, 40, a); g.restore(); }
   // велосипед с ездоком: rider: параметры person | false
-  function bike(g, x, y, s = 1, o = {}) { const col = o.col || 'coral', lt = o.lt || 0, a = lt * 10;
+  function bike(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = OPT(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'coral', lt = o.lt || 0, a = lt * 10;
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     const r = 46, A = [-80, -r], Bw = [80, -r], P = [0, -r], S = [-20, -150], Hh = [62, -158];
     if (o.rider !== false) { const cr = lt * 8, f1 = [P[0] + Math.cos(cr) * 24, P[1] + Math.sin(cr) * 24], f2 = [P[0] - Math.cos(cr) * 24, P[1] - Math.sin(cr) * 24];
@@ -722,9 +777,9 @@ const CHAOS = (() => {
     seg(g, [A, P, [S[0], S[1] + 20], A], 9, col); seg(g, [P, [52, -132], Bw], 9, col); seg(g, [[S[0], S[1] + 20], [52, -132]], 9, col); seg(g, [[52, -132], Hh], 7, col);
     box(g, S[0] - 22, S[1] + 6, 44, 10, 'ink'); g.restore(); }
   // лодка: kind motor (мотор, след пены) | sail | row; crew: число или [{top:'orange'}, ...] сидят в лодке; wake: след
-  function boat(g, x, y, s = 1, o = {}) { const col = o.col || 'bone', kind = o.kind || 'motor', lt = o.lt || 0, bob = Math.sin(lt * 2.4 + x * 0.01) * 5;
+  function boat(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'bone', kind = o.kind || 'motor', lt = o.lt || 0, bob = Math.sin(lt * 2.4 + x * 0.01) * 5;
     g.save(); g.translate(x, y + bob); g.scale(s * (o.dir || 1), s); g.rotate(Math.sin(lt * 2 + x) * 0.025);
-    const crew = typeof o.crew === 'number' ? Array.from({ length: o.crew }, () => ({})) : o.crew || [];
+    const crew = typeof o.crew === 'number' || o.crew === true ? Array.from({ length: clamp(Math.round(NV(o.crew, 2)), 0, 8) }, () => ({})) : AR(o.crew).map(c => A(c));
     crew.forEach((c, i) => person(g, -60 + i * 70, -40, 0.62, Object.assign({ pose: 'stand', top: 'orange', legs: 'dgrey', skin: i % 4, hairStyle: 'short', face: false }, c)));
     if (kind === 'sail') { seg(g, [[0, -40], [0, -300]], 6, 'dbrown'); poly(g, [[6, -290], [130, -60], [6, -60]], o.sail || 'bone'); poly(g, [[-6, -250], [-90, -60], [-6, -60]], o.sail2 || mix(o.sail || 'bone', '#121212', 0.15)); }
     poly(g, [[-150, -50], [160, -50], [120, 10], [-130, 10]], col); box(g, -150, -50, 310, 12, o.stripe || 'coral');
@@ -734,19 +789,20 @@ const CHAOS = (() => {
     if (o.wake !== false && kind === 'motor') { g.save(); g.globalAlpha *= 0.8; for (let i = 0; i < 4; i++) { const k = (lt * 1.5 + i / 4) % 1; box(g, x - (o.dir || 1) * (170 + k * 220) * s - 30 * s, y + 6 * s + i * 6 * s, 60 * s * (1 - k), 5 * s, 'white'); } g.restore(); } }
 
   // ЖИВОТНЫЕ (s=1 ≈ 240 px). dog: pose stand|walk|sit|sleep; col шерсть
-  function dog(g, x, y, s = 1, o = {}) { const col = o.col || 'ginger', pose = o.pose || 'stand', lt = o.lt || 0, w = Math.sin(lt * 9), dk = mix(col, '#121212', 0.3);
+  function dog(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'ginger', pose = o.pose || 'stand', lt = o.lt || 0, w = Math.sin(lt * 9), dk = mix(col, '#121212', 0.3);
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     if (pose === 'sleep') { const br = 1 + Math.sin(lt * 2.2) * 0.03; g.save(); g.scale(1, br); poly(g, [[-110, 0], [-100, -60], [60, -70], [110, -40], [110, 0]], col); g.restore();
       poly(g, [[60, -70], [130, -66], [140, -30], [100, -10]], col); poly(g, [[70, -66], [96, -96], [104, -60]], dk); seg(g, [[108, -46], [124, -46]], 4, 'ink'); seg(g, [[-110, -10], [-150, -14]], 12, col);
       if (o.zz !== false) { g.save(); g.globalAlpha *= 0.5 + 0.5 * Math.sin(lt * 2); const zy = -110 - (lt * 12) % 30; seg(g, [[150, zy - 24], [172, zy - 24], [150, zy], [172, zy]], 5, 'bone'); g.restore(); } g.restore(); return; }
-    const sit = pose === 'sit', lg = pose === 'walk' ? 18 * w : 0;
+    const run = pose === 'run', sit = pose === 'sit', lg = pose === 'walk' ? 18 * w : run ? 40 * Math.sin(lt * 15) : 0;
+    if (run) g.translate(0, -Math.abs(Math.sin(lt * 15)) * 14);
     seg(g, sit ? [[-60, -90], [-110, -110]] : [[-90, -110], [-140, -150 + w * 8]], 12, col);
     if (sit) { poly(g, [[-80, 0], [-90, -80], [40, -150], [70, -110], [40, 0]], col); seg(g, [[30, -100], [40, 0]], 16, col); }
     else { box(g, -100, -150, 190, 70, col); [[-80, lg], [-50, -lg], [50, lg], [80, -lg]].forEach(([lx, a], i) => seg(g, [[lx, -90], ang(lx, -90, a, 90)], 16, i % 2 ? dk : col)); }
     const hx = sit ? 50 : 80, hy = sit ? -200 : -200;
     poly(g, [[hx - 30, hy], [hx + 40, hy - 10], [hx + 90, hy + 20], [hx + 80, hy + 50], [hx - 20, hy + 60]], col); poly(g, [[hx - 28, hy + 4], [hx - 18, hy - 26], [hx + 4, hy + 2], [hx - 10, hy + 40]], dk);
     disc(g, hx + 88, hy + 26, 8, 'ink'); disc(g, hx + 30, hy + 18, 6, 'ink'); g.restore(); }
-  function cat(g, x, y, s = 1, o = {}) { const col = o.col || 'dgrey', pose = o.pose || 'sit', lt = o.lt || 0;
+  function cat(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'dgrey', pose = o.pose || 'sit', lt = o.lt || 0;
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     if (pose === 'sleep') { poly(g, [[-80, 0], [-70, -50], [50, -55], [80, 0]], col); disc(g, 60, -30, 30, col); poly(g, [[44, -50], [50, -78], [66, -54]], col); poly(g, [[70, -50], [84, -74], [88, -44]], col); g.restore(); return; }
     if (pose === 'walk') { box(g, -70, -110, 140, 55, col); [-55, -30, 40, 60].forEach((lx, i) => seg(g, [[lx, -60], ang(lx, -60, (i % 2 ? 1 : -1) * 16 * Math.sin(lt * 9), 60)], 11, col)); seg(g, [[-70, -100], [-110, -150], [-100, -180]], 9, col); disc(g, 90, -130, 34, col); poly(g, [[70, -155], [76, -195], [96, -160]], col); poly(g, [[100, -158], [116, -192], [122, -150]], col); g.restore(); return; }
@@ -754,12 +810,12 @@ const CHAOS = (() => {
     disc(g, 0, -170, 42, col); poly(g, [[-38, -190], [-30, -240], [-6, -205]], col); poly(g, [[6, -205], [30, -240], [38, -190]], col);
     disc(g, -14, -172, 5, 'yellow'); disc(g, 14, -172, 5, 'yellow'); g.restore(); }
   // птица: kind gull (летит, машет) | sit; s=1 ≈ 130 px размах
-  function bird(g, x, y, s = 1, o = {}) { const col = o.col || 'bone', lt = o.lt || 0;
+  function bird(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'bone', lt = o.lt || 0;
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     if (o.kind === 'sit') { poly(g, [[-30, 0], [-20, -34], [20, -40], [34, -26], [20, 0]], col); disc(g, 28, -44, 14, col); poly(g, [[40, -46], [56, -42], [40, -38]], 'yellow'); g.restore(); return; }
     const f = Math.sin(lt * 9 + x * 0.05) * 30; poly(g, [[-65, -f], [-20, -6], [0, 4], [20, -6], [65, -f], [20, 4], [0, 12], [-20, 4]], col); poly(g, [[6, 0], [24, 2], [6, 6]], 'yellow'); g.restore(); }
   // рыба (для прилавка/улова): col, s=1 ≈ 160 px
-  function fish(g, x, y, s = 1, o = {}) { const col = o.col || 'grey', flat = o.kind === 'flat';
+  function fish(g, x, y, s = 1, o = {}) { if (s && typeof s === 'object') { o = s; s = 1; } o = A(o); s = NV(s, 1); x = NV(x, 540); y = NV(y, 1500); const col = o.col || 'grey', flat = o.kind === 'flat';
     g.save(); g.translate(x, y); g.scale(s * (o.dir || 1), s);
     poly(g, flat ? [[-70, 0], [-20, -44], [50, -36], [70, 0], [50, 36], [-20, 44]] : [[-60, 0], [-10, -28], [50, -18], [70, 0], [50, 18], [-10, 28]], col);
     poly(g, [[-60, 0], [-95, -28], [-90, 0], [-95, 28]], mix(col, '#121212', 0.25)); disc(g, 44, -6, 5, 'ink');
@@ -767,17 +823,17 @@ const CHAOS = (() => {
     g.restore(); }
 
   // УЛИЦА. lamp: фонарь высотой h, on 0..1, light цвет света
-  function lamp(g, x, y, h = 420, o = {}) { const on = o.on != null ? o.on : 1, lc = o.light || 'yellow';
+  function lamp(g, x, y, h = 420, o = {}) { if (h && typeof h === 'object') { o = h; h = o.h; } o = A(o); h = NV(h, 420); x = NV(x, 540); y = NV(y, 1500); if (o.on != null) o = Object.assign({}, o, { on: NV(o.on, 1, o.lt) }); const on = o.on != null ? o.on : 1, lc = o.light || 'yellow';
     box(g, x - 6, y - h, 12, h, o.col || 'dgrey'); box(g, x - 18, y - 14, 36, 14, o.col || 'dgrey'); box(g, x - 4, y - h, 60, 8, o.col || 'dgrey');
     poly(g, [[x + 32, y - h + 8], [x + 70, y - h + 8], [x + 62, y - h + 52], [x + 40, y - h + 52]], on > 0.05 ? lc : 'grey');
     if (on > 0.05) { g.save(); g.globalAlpha *= 0.16 * on; poly(g, [[x + 40, y - h + 52], [x + 62, y - h + 52], [x + 150, y], [x - 50, y]], lc); g.restore(); } }
   // гирлянда: n лампочек по провисающему проводу, on 0..1 загораются слева направо
-  function garland(g, x0, y0, x1, y1, n = 9, o = {}) { const sag = o.sag != null ? o.sag : 60, cols = o.cols || ['yellow', 'coral', 'blue', 'green', 'pink'], on = o.on != null ? o.on : 1;
+  function garland(g, x0, y0, x1, y1, n = 9, o = {}) { if (n && typeof n === 'object') { o = n; n = o.n; } o = A(o); x0 = NV(x0, 80); y0 = NV(y0, 800); x1 = NV(x1, 1000); y1 = NV(y1, 800); n = Math.max(1, Math.round(NV(n, 9))); if (o.on != null) o = Object.assign({}, o, { on: NV(o.on, 1, o.lt) }); if (o.cols) o = Object.assign({}, o, { cols: AR(o.cols) }); const sag = o.sag != null ? o.sag : 60, cols = o.cols || ['yellow', 'coral', 'blue', 'green', 'pink'], on = o.on != null ? o.on : 1;
     const pt = p => [lerp(x0, x1, p), lerp(y0, y1, p) + Math.sin(p * Math.PI) * sag];
     g.strokeStyle = K('dgrey'); g.lineWidth = 3; g.beginPath(); for (let i = 0; i <= 20; i++) { const q = pt(i / 20); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } g.stroke();
     for (let i = 0; i < n; i++) { const p = (i + 0.5) / n, q = pt(p), lit = on * n > i; poly(g, [[q[0] - 9, q[1] + 4], [q[0] + 9, q[1] + 4], [q[0] + 6, q[1] + 30], [q[0] - 6, q[1] + 30]], lit ? cols[i % cols.length] : 'dgrey'); } }
   // доска мелом: rows ['строка' | ['слева', 'справа']], title, p 0..1 строки пишутся по очереди, bg, frame, legs
-  function board(g, x, y, w, h, rows, o = {}) { const p = o.p != null ? o.p : 1;
+  function board(g, x, y, w, h, rows, o = {}) { if (rows && typeof rows === 'object' && !Array.isArray(rows)) { o = rows; rows = o.rows || o.lines; } o = A(o); x = NV(x, 540); y = NV(y, 1100); w = NV(w, 600); h = NV(h, 400); rows = AR(rows).map(r => (Array.isArray(r) ? [ST(r[0]), ST(r[1])] : ST(r))); if (o.title != null) o = Object.assign({}, o, { title: ST(o.title) }); if (o.p != null) o = Object.assign({}, o, { p: NV(o.p, 1, o.lt) }); const p = o.p != null ? o.p : 1;
     if (o.legs !== false) { seg(g, [[x - w * 0.35, y + h / 2], [x - w * 0.42, y + h / 2 + 140]], 12, o.frame || 'brown'); seg(g, [[x + w * 0.35, y + h / 2], [x + w * 0.42, y + h / 2 + 140]], 12, o.frame || 'brown'); }
     box(g, x - w / 2 - 14, y - h / 2 - 14, w + 28, h + 28, o.frame || 'brown'); box(g, x - w / 2, y - h / 2, w, h, o.bg || '#24302A');
     g.save(); g.fillStyle = K(o.chalk || '#E9E6DC'); g.textBaseline = 'middle'; const n = rows.length + (o.title ? 1 : 0), lh = Math.min(h / (n + 0.6), 110), fs = lh * 0.62;
@@ -787,7 +843,65 @@ const CHAOS = (() => {
       if (Array.isArray(r)) { g.textAlign = 'left'; g.fillText(r[0], x - w / 2 + 40, yy); g.textAlign = 'right'; g.fillText(r[1], x + w / 2 - 40, yy); } else { g.textAlign = 'center'; g.fillText(r, x, yy); }
       g.restore(); yy += lh; });
     g.restore(); }
-  function bench(g, x, y, w = 260, o = {}) { box(g, x - w / 2, y - 70, w, 14, o.col || 'brown'); box(g, x - w / 2, y - 120, w, 12, o.col || 'brown'); box(g, x - w / 2 + 20, y - 70, 12, 70, 'dgrey'); box(g, x + w / 2 - 32, y - 70, 12, 70, 'dgrey'); }
+  function bench(g, x, y, w = 260, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = A(o); w = NV(w, 260); x = NV(x, 540); y = NV(y, 1500); box(g, x - w / 2, y - 70, w, 14, o.col || 'brown'); box(g, x - w / 2, y - 120, w, 12, o.col || 'brown'); box(g, x - w / 2 + 20, y - 70, 12, 70, 'dgrey'); box(g, x + w / 2 - 32, y - 70, 12, 70, 'dgrey'); }
+
+  // ---------- композиция кадра: слово-удар сверху и картинка под ним ----------
+  // head(g, u, lines, {base, size, kind, jit, seed, maxW}): плакат-слово, базовая линия последней строки base (по умолчанию 600), кегль 300.
+  // lines: 'СЛОВО' | [{ s, c, at, size }]. Возвращает { top, bottom }: bottom учитывает хвосты Д, Ц, Щ.
+  function hlay(g, lines, o) {
+    const L = plines(lines), size = NV(o.size, 300), base = NV(o.base, 600); if (!L.length) return { L, size, base, bottom: base };
+    const last = L[L.length - 1], ls = NV(last.size, size); g.save(); g.font = font('cond', ls); const w = g.measureText(last.s).width * SX; g.restore();
+    const sz = w > (o.maxW || 960) ? ls * (o.maxW || 960) / w : ls;
+    return { L, size, base, bottom: base + (/[ДЦЩдцщруф,;]/.test(last.s) ? sz * 0.18 : 0) };
+  }
+  function head(g, u, lines, o = {}) {
+    o = A(o); const h = hlay(g, lines, o); if (!h.L.length) return { top: h.base, bottom: h.base };
+    const r = poster(g, u, h.L.map(l => Object.assign({ size: h.size }, l)), Object.assign({}, o, { base: h.base, size: h.size }));
+    return { top: r.top, bottom: h.bottom };
+  }
+  // stage(g, u, g => {...}, {top, head, push, z, cx, cy, dx, dy}): картинка сцены под камерой; всё выше top обрезается.
+  // top по умолчанию: низ слова + 60 (head: те же lines, что у head, или его результат), иначе 660. Возвращает top.
+  function stage(g, u, fn, o = {}) {
+    if (fn && typeof fn === 'object' && typeof o === 'function') { const f = o; o = fn; fn = f; } if (typeof fn !== 'function') return 0; o = A(o);
+    const hb = o.head == null ? null : typeof o.head === 'object' && !Array.isArray(o.head) && o.head.bottom != null ? NV(o.head.bottom, 600) : hlay(g, o.head, o).bottom;
+    const top = clamp(NV(o.top, hb != null ? hb + 60 : 660), 0, H);
+    g.save(); g.beginPath(); g.rect(-20, top, W + 40, H - top + 20); g.clip();
+    cam(g, NV(u, 9), Object.assign({ cy: 1300 }, o, { z: o.z })); fn(g); g.restore(); return top;
+  }
+  // shot(g, u, lines, g => {...}, o): основная сцена стиля одним вызовом: картинка в stage (обрезка выше низа слова + 60), затем слово head сверху.
+  // o: опции head (kind, size, base, jit) и камеры (push, z, cx, cy, dx, dy). Возвращает top картинки.
+  function shot(g, u, lines, fn, o = {}) {
+    if (typeof lines === 'function') { o = fn; fn = lines; lines = null; } o = A(o);
+    const top = stage(g, u, typeof fn === 'function' ? fn : () => {}, Object.assign({}, o, { head: lines, size: o.size }));
+    if (lines != null) head(g, u, lines, o); return top;
+  }
+  // земля от y до y1 (1690) цветом под фон kind; road: асфальт с бегущей разметкой (lt), бордюр
+  const GRC = { ink: '#181716', coral: '#A9533B', paper: '#D6D0C2', blue: '#5574C4' }, RDC = { ink: '#222120', coral: '#7A3626', paper: '#3A3836', blue: '#33508F' };
+  function ground(g, y, o = {}) { if (y && typeof y === 'object') { o = y; y = o.y; } o = A(o); y = NV(y, 1540); box(g, -20, y, W + 40, NV(o.y1, 1690) - y, o.col || GRC[bk(o.kind)]); }
+  function road(g, y, o = {}) { if (y && typeof y === 'object') { o = y; y = o.y; } o = A(o); y = NV(y, 1540); const y1 = NV(o.y1, 1690), lt = NV(o.lt, 0), sp = NV(o.speed, 0);
+    box(g, -20, y, W + 40, y1 - y, o.col || RDC[bk(o.kind)]); box(g, -20, y, W + 40, 10, o.curb || 'grey');
+    if (o.dash !== false) { const off = ((lt * sp) % 220 + 220) % 220; for (let x = -220 + off; x < W + 20; x += 220) box(g, x, (y + y1) / 2 - 6, 110, 12, o.dash || 'bone'); } }
+  // арка старта или финиша: две стойки, баннер с текстом text, табло clock (моно), лента tape 0..1 (0 целая, 1 разорвана)
+  function gate(g, x, y, w = 760, h = 760, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; h = o.h; } o = A(o); w = NV(w, 760); h = NV(h, 760); x = NV(x, 540); y = NV(y, 1540);
+    const col = o.col || 'coral', pw = Math.max(34, w * 0.06), bh = Math.max(110, h * 0.2);
+    box(g, x - w / 2, y - h, pw, h, col); box(g, x + w / 2 - pw, y - h, pw, h, col); box(g, x - w / 2 - 20, y - h - 10, w + 40, bh, col);
+    label(g, ST(o.text), x, y - h - 10 + bh / 2, w - 80, bh * 0.8, o.textCol || 'ink');
+    if (o.clock != null) { const cw = Math.min(w * 0.5, 360), cy = y - h + bh + 10; box(g, x - cw / 2, cy, cw, 74, 'ink'); g.save(); g.font = font('monob', 50); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = K(o.clockCol || 'yellow'); g.fillText(ST(o.clock), x, cy + 39); g.restore(); }
+    if (o.tape != null && o.tape !== false) { const k = cl(NV(o.tape, 0)), ty = y - h * 0.42, x0 = x - w / 2 + pw, x1 = x + w / 2 - pw, hw = (x1 - x0) / 2;
+      [[x0, 1], [x1, -1]].forEach(([ax, d]) => { const a = k * 1.25; seg(g, [[ax, ty], [ax + d * hw * Math.cos(a), ty + hw * Math.sin(a)]], 10, o.tapeCol || 'red'); }); } }
+  // дорожное ограждение в полоску: w ширина, h высота (160)
+  function barrier(g, x, y, w = 360, o = {}) { if (w && typeof w === 'object') { o = w; w = o.w; } o = A(o); w = NV(w, 360); x = NV(x, 540); y = NV(y, 1540); const h = NV(o.h, 160), ph = 52;
+    box(g, x - w / 2 + 20, y - h, 16, h, o.post || 'dgrey'); box(g, x + w / 2 - 36, y - h, 16, h, o.post || 'dgrey');
+    g.save(); g.beginPath(); g.rect(x - w / 2, y - h, w, ph); g.clip(); box(g, x - w / 2, y - h, w, ph, o.col || 'white');
+    for (let i = -1; i < w / 60 + 1; i++) poly(g, [[x - w / 2 + i * 60, y - h + ph], [x - w / 2 + i * 60 + 30, y - h + ph], [x - w / 2 + i * 60 + 60, y - h], [x - w / 2 + i * 60 + 30, y - h]], o.col2 || 'red'); g.restore(); }
+  // мост: настил от x0 до x1 на высоте y (по нему идут), перила, опоры с арками до воды y1 (y + 300)
+  function bridge(g, x0, x1, y, o = {}) { if (x0 && typeof x0 === 'object') { o = x0; x0 = o.x0; x1 = o.x1; y = o.y; } o = A(o); x0 = NV(x0, -40); x1 = NV(x1, W + 40); y = NV(y, 1300);
+    const col = o.col || 'grey', y1 = NV(o.y1, y + 300), span = NV(o.span, 340), dk = mix(col, '#121212', 0.35), th = 46;
+    for (let x = x0; x < x1; x += span) { const a = x + 40, b = Math.min(x1, x + span) - 40, m = (a + b) / 2, r = (b - a) / 2;
+      g.fillStyle = K(dk); g.beginPath(); g.moveTo(x, y + th); g.lineTo(Math.min(x1, x + span), y + th); g.lineTo(Math.min(x1, x + span), y1); g.lineTo(b, y1);
+      g.lineTo(b, y + th + r * 0.9); g.quadraticCurveTo(m, y + th + r * 0.05, a, y + th + r * 0.9); g.lineTo(a, y1); g.lineTo(x, y1); g.closePath(); g.fill(); }
+    box(g, x0, y, x1 - x0, th, col); box(g, x0, y - 92, x1 - x0, 12, col);
+    for (let x = x0 + 20; x < x1; x += 90) box(g, x, y - 92, 10, 92, col); }
 
   // ---------- примитивы ----------
   function rr(g, x, y, w, h, r) {
@@ -811,5 +925,6 @@ const CHAOS = (() => {
     scene, font, paint, colOf, tex, bg, dashWall, hud, counter, cam, gtext, jitter, cut,
     wlay, words, poster, type, bigNum, tokens, bars, stamp, slider, win, note, calendar, wave, storm, stormBg, rr, cutSounds, sfx,
     PAL, SKIN, K, mix, seg, disc, poly, box, label, fig, person, crowd, house, tower, shop, cafe, school, tree, grass, leaf, leaves, hill,
-    sun, moon, stars, cloud, sea, car, bus, bike, boat, dog, cat, bird, fish, lamp, garland, board, bench };
+    sun, moon, stars, cloud, sea, car, bus, bike, boat, dog, cat, bird, fish, lamp, garland, board, bench,
+    hx, NV, head, stage, shot, ground, road, gate, barrier, bridge };
 })();
