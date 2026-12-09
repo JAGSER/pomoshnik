@@ -55,7 +55,7 @@ const SLIDES = (() => {
 
   // ---------- цвет, числа ----------
   const HX = new Map();
-  const hex = c => { let v = HX.get(c); if (!v) { const n = parseInt(c.slice(1), 16); v = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; HX.set(c, v); } return v; };
+  const hex = c => { if (typeof c !== 'string' || c[0] !== '#') c = col(c, '#98A4AB'); let v = HX.get(c); if (!v) { const n = parseInt(c.slice(1), 16); v = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; HX.set(c, v); } return v; };
   const rgba = (c, a) => { const v = hex(c); return 'rgba(' + v[0] + ',' + v[1] + ',' + v[2] + ',' + a + ')'; };
   const mix = (a, b, p) => { const A = hex(a), B = hex(b); p = cl(p); return 'rgb(' + Math.round(lerp(A[0], B[0], p)) + ',' + Math.round(lerp(A[1], B[1], p)) + ',' + Math.round(lerp(A[2], B[2], p)) + ')'; };
   const fmt = (v, dec = 0) => {
@@ -136,7 +136,7 @@ const SLIDES = (() => {
       if (tok === '|') { r.push({ br: true }); return; }
       let key = false, tt = null, m;
       if (tok[0] === '*' && tok.length > 1) { key = true; tok = tok.slice(1); }
-      if ((m = tok.match(/^(.*)@(-?\d+(?:\.\d+)?)$/))) { tok = m[1]; tt = +m[2]; }
+      if ((m = tok.match(/^(.*)@(-?(?:\d+(?:\.\d+)?|\.\d+))$/))) { tok = m[1]; tt = +m[2]; }
       r.push({ s: tok.replace(/_/g, ' '), key, t: tt });
     });
     PS.set(spec, r); return r;
@@ -192,6 +192,7 @@ const SLIDES = (() => {
   }
   // Шапка слайда: метка раздела (бирюзовый квадрат + капс) и заголовок-вывод. Возвращает y низа заголовка.
   function head(g, t, o) {
+    o = o || {};
     const x = o.x == null ? L.x0 : o.x, y = o.y == null ? L.head : o.y, t0 = o.t0 || 0;
     if (o.label) {
       const la = eo(pr(t, t0, t0 + .3));
@@ -257,6 +258,7 @@ const SLIDES = (() => {
   // ---------- появление ----------
   // Обёртка появления/ухода: fn(g, p) рисуется со сдвигом/масштабом. kind: up|down|left|right|pop|stamp|grow|fade|wipe
   function appear(g, t, t0, fn, o = {}) {
+    if (typeof fn !== 'function') return;
     const dur = o.dur || .34, p = pr(t, t0, t0 + dur); if (p <= 0) return 0;
     let q = 1; if (o.out != null) { q = 1 - pr(t, o.out, o.out + (o.outDur || dur / 1.4)); if (q <= 0) return 0; }
     const kind = o.kind || 'up', d = o.dist == null ? 44 : o.dist, x = o.x || 0, y = o.y || 0, e = eo(p), qo = 1 - eo(q);
@@ -294,6 +296,7 @@ const SLIDES = (() => {
     text(g, String(n), x, y + 1, r * 1.15, { col: o.tcol || o.col || P.teal, al: 'center', wt: 800 });
   }
   function seg(g, x, y, w, h, labels, sel, o = {}) { // сегментный переключатель; sel: дробный индекс (плавный ход)
+    if (!Array.isArray(labels) || !labels.length) labels = [''];
     const n = labels.length, cw = w / n, r = o.r == null ? 12 : o.r, s = cl(sel, 0, n - 1);
     card(g, x, y, w, h, { fill: P.page, line: o.col || P.teal, lw: 2.5, r });
     g.fillStyle = o.col || P.teal; rr(g, x + s * cw + 6, y + 6, cw - 12, h - 12, Math.max(3, r - 5)); g.fill();
@@ -350,6 +353,7 @@ const SLIDES = (() => {
   function dim(g, a, col) { if (a <= 0) return; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = rgba(col || P.slate, a); g.fillRect(0, 0, W, H); g.restore(); }
   // Всплывающая панель «обоснование» справа (или снизу при o.from = 'bottom'); fn(g, e) рисует в локальных координатах панели.
   function popup(g, t, t0, x, y, w, h, fn, o = {}) {
+    if (typeof fn !== 'function') fn = () => {};
     const p = pr(t, t0, t0 + .42), q = o.out != null ? pr(t, o.out, o.out + .28) : 0; if (p <= 0 || q >= 1) return 0;
     const e = eo5(p) * (1 - eio(q));
     if (o.dim !== false) dim(g, .3 * e);
@@ -366,6 +370,7 @@ const SLIDES = (() => {
   function arrowPath(g, dx, dy) { g.beginPath(); CUR.forEach((p, i) => (i ? g.lineTo(p[0] + dx, p[1] + dy) : g.moveTo(p[0] + dx, p[1] + dy))); g.closePath(); }
   // Курсор-«рука аналитика». keys: [[t, x, y, 'click'|'down'|'up'|0], …]: ход между ключами с изингом, нажатия с кругом.
   function cursor(g, t, keys, o = {}) {
+    if (!Array.isArray(keys) || !keys.length) return { x: 540, y: 960, press: 0 }; keys = keys.filter(Array.isArray); if (!keys.length) return { x: 540, y: 960, press: 0 };
     const n = keys.length; if (!n) return null;
     const tA = keys[0][0], tB = keys[n - 1][0];
     if (t < tA - .3 || t > tB + .45) return null;
@@ -393,6 +398,7 @@ const SLIDES = (() => {
   // Тёмная плашка-подсказка внизу (как субтитр): items [[t0, t1, "слова@t *ключ@t"], …].
   // Плашка «печатается»: растёт вправо от левого края по мере появления слов, в конце стоит по центру.
   function pill(g, t, items, o = {}) {
+    if (!Array.isArray(items)) return; items = items.filter(q => Array.isArray(q) && typeof q[2] === 'string');
     let it = null; for (const q of items) if (t >= q[0] && t < q[1]) { it = q; break; } if (!it) return;
     let [t0, t1, spec] = it; { const f0 = parse(spec).find(q => !q.br && q.t != null); if (f0 && f0.t - .12 > t0) t0 = f0.t - .12; } if (t < t0) return;
     const y = o.y || L.pill, maxW = o.max || 940, toks = parse(spec).filter(q => !q.br);
@@ -446,6 +452,7 @@ const SLIDES = (() => {
   }
   // Верх: сегменты прогресса отчёта, бренд, статус-бирка (флип при смене); низ: источник и номер страницы.
   function hud(g, t, o) {
+    o = o || {};
     const a = o.a == null ? 1 : o.a; if (a <= 0) return;
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = a;
     const n = o.total || 1, gap = 10, sw = (L.w - gap * (n - 1)) / n, y = 114;
@@ -483,7 +490,7 @@ const SLIDES = (() => {
       if (o.labels !== false) text(g, o.fmt ? o.fmt(v) : fmt(v, dec), x - 16, yy, o.size || 28, { col: P.mute, al: 'right', wt: 600, a: q * (o.la == null ? 1 : o.la) });
     }
   }
-  function axisX(g, xs, y, labels, o = {}) { labels.forEach((s, i) => spaced(g, s, xs[i], y, o.size || 26, { col: o.col || P.mute, al: 'center', tr: 2, a: o.a == null ? 1 : (typeof o.a === 'function' ? o.a(i) : o.a) })); }
+  function axisX(g, xs, y, labels, o = {}) { if (!Array.isArray(labels) || !Array.isArray(xs)) return; labels.forEach((s, i) => spaced(g, s, xs[i], y, o.size || 26, { col: o.col || P.mute, al: 'center', tr: 2, a: o.a == null ? 1 : (typeof o.a === 'function' ? o.a(i) : o.a) })); }
   function plen(pts) { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return s; }
   function along(pts, d) { // точка на ломаной на расстоянии d: [x, y, угол]
     for (let i = 1; i < pts.length; i++) {
@@ -495,6 +502,7 @@ const SLIDES = (() => {
   }
   // Линия графика, рисуется на долю p длины; o.fill + o.base: заливка под линией; o.dots: радиус точек; возвращает кончик {x,y,i}
   function line(g, pts, p, o = {}) {
+    if (!Array.isArray(pts) || pts.length < 2) return { x: 540, y: 960 };
     p = cl(p); const segs = []; let tot = 0;
     for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(l); tot += l; }
     let rem = tot * p, tip = { x: pts[0][0], y: pts[0][1], i: 0 }; const path = [pts[0]];
@@ -516,6 +524,7 @@ const SLIDES = (() => {
   }
   // Вертикальные столбики, растут пружиной по очереди. vals: числа; o: max, t0, step, gap, hi (индекс), hiK 0…1, fmt, size
   function vbars(g, t, x, y, w, h, vals, o = {}) {
+    if (!Array.isArray(vals) || !vals.length) return;
     const n = vals.length, gap = o.gap == null ? 22 : o.gap, bw = (w - gap * (n - 1)) / n, mx = o.max || Math.max(...vals), out = [];
     vals.forEach((v, i) => {
       const gp = sp(stag(t, o.t0 || 0, i, o.step || .08, .7)); if (gp <= 0) { out.push(null); return; }
@@ -529,6 +538,10 @@ const SLIDES = (() => {
   }
   // Горизонтальный рейтинг с пересортировкой: rows [{l, a, b, hi}], o.sw 0…1 переключает срез a→b (строки меняются местами)
   function hbars(g, t, x, y, w, rowH, rows, o = {}) {
+    if (!Array.isArray(rows) || !rows.length) return; rows = rows.map(r => (r && typeof r === 'object' ? r : { l: String(r), a: 0 }));
+    // без среза b (нет пересортировки) столбик стоит на a; maxA/maxB по умолчанию: максимум
+    rows = rows.map(r => (r.b == null || r.a == null ? Object.assign({}, r, { a: +r.a || 0, b: r.b == null ? +r.a || 0 : +r.b }) : r)); o = Object.assign({}, o);
+    if (!(o.maxA > 0)) o.maxA = Math.max(1e-6, ...rows.map(r => r.a)); if (!(o.maxB > 0)) o.maxB = Math.max(1e-6, ...rows.map(r => r.b));
     const n = rows.length, es = eio(cl(o.sw || 0)), rank = key => { const idx = rows.map((_, i) => i).sort((p, q) => rows[q][key] - rows[p][key]); const rk = []; idx.forEach((ri, k) => (rk[ri] = k)); return rk; };
     const rA = rank('a'), rB = rank('b'), size = o.size || 44, lsz = o.lsize || 38, bh = o.bh || 52, barW = o.barW || w - 200, out = [];
     const order = rows.map((_, i) => i).sort((p, q) => (rows[p].hi ? 1 : 0) - (rows[q].hi ? 1 : 0));
@@ -548,6 +561,7 @@ const SLIDES = (() => {
   }
   // Санки: левый узел (итог) расходится на правые узлы. o: x0, y0, h, nw, x1, gap, items [{l, v, hi}], p (прорисовка), hiK, fmt, size, left {l}
   function sankey(g, t, o) {
+    if (!o || !Array.isArray(o.items) || !o.items.length) return;
     const its = o.items, tot = its.reduce((s, it) => s + it.v, 0), gap = o.gap || 16, nw = o.nw || 36, p = cl(o.p == null ? 1 : o.p), hiK = cl(o.hiK || 0);
     const sc = (o.h - gap * (its.length - 1)) / tot, xa = o.x0 + nw, mxx = (xa + o.x1) / 2, size = o.size || 38;
     if (p <= 0) return [];
@@ -576,12 +590,14 @@ const SLIDES = (() => {
     g.restore();
   }
   function stack(g, x, y, w, h, parts, p = 1, o = {}) { // 100 %-полоса: parts [{v, col, l}]
+    if (!Array.isArray(parts) || !parts.length) return;
     const tot = parts.reduce((s, q) => s + q.v, 0); let cx = x;
     rr(g, x, y, w, h, o.r == null ? 10 : o.r); g.save(); g.clip(); g.fillStyle = P.grid; g.fillRect(x, y, w, h);
     parts.forEach(q => { const qw = w * q.v / tot * eo(p); g.fillStyle = q.col || P.teal; g.fillRect(cx, y, qw, h); if (q.l && qw > 60) text(g, q.l, cx + 24, y + h / 2 + 2, o.size || Math.min(h * .52, 60), { col: q.tcol || P.white, wt: 800, a: eo(pr(p, .6, 1)) }); cx += qw; });
     g.restore();
   }
   function timeline(g, x, y, w, labels, o = {}) { // ось времени с точками; o.p: прорисовка, o.on: сколько точек «пройдено» (дробно)
+    if (!Array.isArray(labels) || !labels.length) labels = [''];
     const n = labels.length, xs = labels.map((_, i) => x + (n === 1 ? w / 2 : i * w / (n - 1))), p = o.p == null ? 1 : o.p;
     if (p <= 0) return xs;
     g.strokeStyle = P.line; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w * eo(p), y); g.stroke();
@@ -596,6 +612,7 @@ const SLIDES = (() => {
   }
   // Частицы вдоль пути (зёрна по конвейеру и т. п.): fn(g, x, y, ang, i, a)
   function flow(g, t, pts, n, fn, o = {}) {
+    if (!Array.isArray(pts) || pts.length < 2 || typeof fn !== 'function') return;
     const tot = plen(pts), spd = o.speed || 140, fade = o.fade || 40;
     for (let i = 0; i < n; i++) { const d = ((t * spd + i * tot / n) % tot + tot) % tot, q = along(pts, d), a = Math.min(1, d / fade, (tot - d) / fade); fn(g, q[0], q[1], q[2], i, a); }
   }
@@ -682,6 +699,7 @@ const SLIDES = (() => {
   }
   // Чек кофейни: бумага «печатается» вниз. o: t0, rows [{l, r, t, hi}], head, total {l, draw(g, xr, yb) | r}, rowH, size
   function receipt(g, t, x, y, w, o) {
+    o = o || {};
     const rowH = o.rowH || 64, size = o.size || 36, headH = 118, totH = o.totH || 190, rows = o.rows || [];
     let rowsH = 0; const rp = rows.map(r => { const k = sp(pr(t, r.t, r.t + .5)); rowsH += rowH * k; return k; });
     const pp = eo(pr(t, o.t0 || 0, (o.t0 || 0) + .5)), fullH = headH + rowsH + totH + 30, h = fullH * pp; if (h <= 4) return;
@@ -718,7 +736,8 @@ const SLIDES = (() => {
     ['чёрн', '#1B2A35'], ['черн', '#1B2A35'], ['black', '#1B2A35'], ['бел', '#FFFFFF'], ['white', '#FFFFFF'], ['беж', '#E5D2B2'], ['золот', '#D9A72B'], ['бирюз', '#1C7B87'], ['мят', '#8FD1B8'], ['бордо', '#8E2F3B'], ['песоч', '#E8CF9A']];
   const CM = new Map();
   function col(c, def) {
-    if (!c) return def; if (c[0] === '#' || c.startsWith('rgb')) return c;
+    if (typeof c === 'number' && isFinite(c)) return '#' + ((c >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+    if (!c || typeof c !== 'string') return def; if (c[0] === '#' || c.startsWith('rgb')) return c;
     let v = CM.get(c); if (v) return v; const k = String(c).toLowerCase(); v = def;
     for (const [n, h] of NAMED) if (k.startsWith(n)) { v = h; break; }
     CM.set(c, v); return v;
@@ -822,7 +841,7 @@ const SLIDES = (() => {
     return { x, top: hy - headR, hand: [x + A[1][0] * dir, A[1][1]], H };
   }
   // Несколько людей: list [{x, y, s, …опции person}], рисуются по глубине (y); соседи разной одежды не сливаются за счёт обводки.
-  function people(g, list, t) { list.slice().sort((p, q) => p.y - q.y).forEach(p => person(g, p.x, p.y, p.s || 1, p.t == null ? Object.assign({}, p, { t }) : p)); }
+  function people(g, list, t) { if (!Array.isArray(list)) return; list.filter(p => p && typeof p === 'object').slice().sort((p, q) => p.y - q.y).forEach(p => person(g, p.x, p.y, p.s || 1, p.t == null ? Object.assign({}, p, { t }) : p)); }
 
   // ----- транспорт: (x, y) середина под колёсами; dir 1 вправо | -1 влево; t для колёс
   function wheel(g, x, y, r, t) { circle(g, x, y, r, P.ink); circle(g, x, y, r * .45, P.body); if (t != null) { g.strokeStyle = P.ink; g.lineWidth = r * .14; const a = t * 6; g.beginPath(); g.moveTo(x + Math.cos(a) * r * .1, y + Math.sin(a) * r * .1); g.lineTo(x + Math.cos(a) * r * .42, y + Math.sin(a) * r * .42); g.stroke(); } }
@@ -1005,7 +1024,7 @@ const SLIDES = (() => {
   // Кэш спрайта: fn(g) рисует один раз в холст w×h, дальше drawImage (для сложных неподвижных предметов: шкаф с книгами, фасад с сотней окон)
   const SPR = new Map();
   function sprite(key, w, h, fn) { let c = SPR.get(key); if (!c) { c = new OffscreenCanvas(Math.ceil(w), Math.ceil(h)); const x = c.getContext('2d'); x.lineJoin = 'round'; x.lineCap = 'round'; fn(x); SPR.set(key, c); } return c; }
-  function pic(g, x, y, w, h, fn, o = {}) { card(g, x, y, w, h, { fill: col(o.fill, P.tealP), line: o.line === undefined ? null : o.line, r: o.r == null ? 22 : o.r, shadow: o.shadow }); g.save(); rr(g, x, y, w, h, o.r == null ? 22 : o.r); g.clip(); fn(g); g.restore(); }
+  function pic(g, x, y, w, h, fn, o = {}) { if (typeof fn !== 'function') fn = () => {}; card(g, x, y, w, h, { fill: col(o.fill, P.tealP), line: o.line === undefined ? null : o.line, r: o.r == null ? 22 : o.r, shadow: o.shadow }); g.save(); rr(g, x, y, w, h, o.r == null ? 22 : o.r); g.clip(); fn(g); g.restore(); }
 
   // ---------- карточка KPI ----------
   // Карточка с крупным числом. o: label, v (число, бежит odo), dec, step, unit, pre, size, note, dark (бирюзовая), pale (бледная), icon(g, x, y)
@@ -1043,6 +1062,9 @@ const SLIDES = (() => {
   // Листание отчёта. pages: [{t0, draw(g, t, lt), tr: push|up|drill|cut|fade|overview, from:[x,y,w,h] (для drill, экранные), focus, settle, push, ovTitle}]
   // Возвращает {i, lt, t0, t1, tr, trP, ov}: ov 0…1: насколько открыт тёмный «обзор всех страниц».
   function deck(g, t, pages, o = {}) {
+    if (!Array.isArray(pages)) pages = []; pages = pages.filter(q => q && typeof q.draw === 'function');
+    if (!pages.length) return { i: 0, n: 0, lt: t, t0: 0, t1: K ? K.duration : t + 1, tr: 'cut', trP: 1, ov: 0 };
+    pages.forEach(q => { if (typeof q.t0 !== 'number') q.t0 = 0; });
     const n = pages.length; let i = 0; while (i < n - 1 && t >= pages[i + 1].t0) i++;
     const pg = pages[i], lt = t - pg.t0, tr = i > 0 ? (pg.tr || 'push') : 'cut', d = TR[tr] == null ? .45 : TR[tr];
     const end = j => (j < n - 1 ? pages[j + 1].t0 : (o.end || (K ? K.duration : pg.t0 + 5)));
