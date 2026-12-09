@@ -44,6 +44,7 @@ const SLAM = (() => {
     b.fillStyle = grid; for (let x = 0; x <= W; x += 90) b.fillRect(x, 0, 1, H); for (let y = 30; y <= H; y += 90) b.fillRect(0, y, W, 1);
     return cv;
   }
+  const glw = () => { prep(); return GLOW; };
   function prep() {
     if (BG) return;
     BG = { dark: mkBg('#141518', '#050608', 'rgba(255,255,255,0.035)'), lime: mkBg('#CEFF4C', '#A6D82E', 'rgba(0,0,0,0.045)'),
@@ -82,7 +83,7 @@ const SLAM = (() => {
   // буквы по одной, последняя буква на миг глитч-символ и падает на базу, блок-курсор в конце
   const SCR = '+#%/<_*?=';
   function typeLines(g, text, x, y, lt, t0, o) {
-    o = o || {}; const lines = String(text).split('|'), wt = o.weight || 500, maxW = o.maxW || (X1 - x);
+    o = o || {}; const lines = String(text == null ? '' : text).split('|'), wt = o.weight || 500, maxW = o.maxW || (X1 - x);
     let size = o.size || 130; g.font = F(wt, size);
     while (size > 40 && Math.max(...lines.map(l => mw(g, l))) > maxW) { size -= 3; g.font = F(wt, size); }
     const lh = size * (o.lh || 1.04), cps = o.cps || 26, el = lt - t0, a = o.alpha == null ? 1 : o.alpha;
@@ -115,7 +116,7 @@ const SLAM = (() => {
   }
   // серое предложение, часть слов белые (*слово), появление по словам
   function lead(g, text, x, y, lt, t0, o) {
-    o = o || {}; const size = o.size || 42, maxW = o.maxW || (X1 - x), th = TH[o.theme || 'dark'];
+    o = o || {}; text = text == null ? '' : String(text); const size = o.size || 42, maxW = o.maxW || (X1 - x), th = TH[o.theme] || TH.dark;
     g.font = F(o.weight || 400, size); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     const words = String(text).split(' '), plain = [], hiW = []; let on = false;
     for (const w of words) { if (w[0] === '*') on = true; plain.push(w.replace(/\*/g, '')); hiW.push(on); if (w.length > 1 && w[w.length - 1] === '*') on = false; }
@@ -137,7 +138,7 @@ const SLAM = (() => {
   }
   // // комментарий моно: слэши лаймом, текст печатается
   function kicker(g, s, x, y, lt, t0, o) {
-    o = o || {}; const size = o.size || 30, th = TH[o.theme || 'dark']; g.font = F(400, size, MONO); g.textAlign = 'left';
+    o = o || {}; s = s == null ? '' : String(s); const size = o.size || 30, th = TH[o.theme] || TH.dark; g.font = F(400, size, MONO); g.textAlign = 'left';
     const n = Math.floor(clamp((lt - t0) * (o.cps || 40), 0, s.length)); if (lt < t0) return;
     g.globalAlpha = o.alpha == null ? 1 : o.alpha;
     g.fillStyle = o.theme && o.theme !== 'dark' ? th.fg : C.lime; g.fillText('//', x, y);
@@ -147,7 +148,7 @@ const SLAM = (() => {
   }
   // [02] РАЗДЕЛ ---- (номер лаймом, тонкая линия вправо)
   function section(g, num, label, x, y, lt, t0, o) {
-    o = o || {}; const th = TH[o.theme || 'dark'], size = o.size || 26; if (lt < t0) return;
+    o = o || {}; num = num == null ? '' : String(num); label = label == null ? '' : String(label); lt = lt == null ? 9 : lt; t0 = t0 || 0; const th = TH[o.theme] || TH.dark, size = o.size || 26; if (lt < t0) return;
     g.font = F(500, size, MONO); g.textAlign = 'left';
     const a = clamp((lt - t0) / 0.15); g.globalAlpha = a;
     g.fillStyle = o.theme && o.theme !== 'dark' ? th.fg : C.lime; const w1 = tracked(g, '[' + num + ']', x, y, size * 0.12);
@@ -160,7 +161,7 @@ const SLAM = (() => {
   // ---------- терминал ----------
   // cmd печатается после '$', затем строки [ ок ] имя ....... значение по одной
   function term(g, cmd, rows, x, y, lt, o) {
-    o = o || {}; const big = o.big || 58, size = o.size || 36, cps = o.cps || 20, t0 = o.t0 || 0.15;
+    o = o || {}; cmd = cmd == null ? '' : String(cmd); rows = Array.isArray(rows) ? rows : []; lt = lt == null ? 9 : lt; const big = o.big || 58, size = o.size || 36, cps = o.cps || 20, t0 = o.t0 || 0.15;
     g.textAlign = 'left'; g.font = F(500, big, MONO);
     g.fillStyle = C.lime; g.fillText('$', x, y);
     const n = Math.floor(clamp((lt - t0) * cps, 0, cmd.length)), dx = x + mw(g, '$ ');
@@ -171,13 +172,13 @@ const SLAM = (() => {
     rows.forEach((r, i) => {
       const ta = tDone + 0.08 + i * (o.step || 0.13); if (lt < ta) return;
       const yy = y + big * 0.9 + 26 + i * size * 1.55, a = clamp((lt - ta) / 0.06); g.globalAlpha = a;
-      if (r.prompt) { g.fillStyle = C.lime; g.fillText('> ', x, yy); g.fillStyle = C.lime; g.fillText(r.prompt, x + cw * 2, yy); g.globalAlpha = 1; return; }
+      r = r || {}; if (r.prompt) { g.fillStyle = C.lime; g.fillText('> ', x, yy); g.fillStyle = C.lime; g.fillText(r.prompt, x + cw * 2, yy); g.globalAlpha = 1; return; }
       const st = r.st || 'ок';
       g.fillStyle = C.lime; g.fillText('[', x, yy); g.fillText(']', x + cw * 5, yy);
       g.fillStyle = (st === 'ок' || st === 'ok') ? C.lime : C.grey; g.fillText(st, x + cw * 2, yy);
-      g.fillStyle = C.wh; g.fillText(r.name, x + cw * 7, yy);
-      const nd = Math.max(2, col - r.name.length - 1); g.fillStyle = C.dim;
-      g.fillText('.'.repeat(Math.max(0, Math.floor(nd * eo((lt - ta) / 0.12)))), x + cw * (8 + r.name.length), yy);
+      const nm = String(r.name == null ? '' : r.name); g.fillStyle = C.wh; g.fillText(nm, x + cw * 7, yy);
+      const nd = Math.max(2, col - nm.length - 1); g.fillStyle = C.dim;
+      g.fillText('.'.repeat(Math.max(0, Math.floor(nd * eo((lt - ta) / 0.12)))), x + cw * (8 + nm.length), yy);
       g.fillStyle = r.hi ? C.lime : C.wh; g.fillText(r.val || '', x + cw * (8 + col), yy);
       g.globalAlpha = 1;
     });
@@ -209,10 +210,10 @@ const SLAM = (() => {
   for (const k in defs) { const s = defs[k], pts = []; for (let i = 0; i < s.length; i++) if (s[i] === '1') pts.push([i % 5, (i / 5) | 0]); PF[k] = pts; }
   const glyph = ch => { ch = ch.toUpperCase(); ch = LAT[ch] || ch; return PF[ch] || PF['?']; };
   const adv = ch => ch === ' ' ? 3 : (ch === '.' || ch === ',' || ch === ':' || ch === '!') ? 4 : 6;
-  function pixWidth(s, cell) { let w = 0; for (const ch of String(s)) w += adv(ch); return (w - 1) * cell; }
+  function pixWidth(s, cell) { let w = 0; for (const ch of String(s == null ? '' : s)) w += adv(ch); return Math.max(0, (w - 1) * (+cell || 0)); }
   // точки (центры пикселей) текста, для морфинга частиц
   function pixPoints(s, x, y, cell, o) {
-    o = o || {}; const out = []; let cx = o.align === 'center' ? x - pixWidth(s, cell) / 2 : x;
+    o = o || {}; s = s == null ? '' : String(s); cell = +cell > 0 ? +cell : 10; const out = []; let cx = o.align === 'center' ? x - pixWidth(s, cell) / 2 : x;
     for (const ch of String(s)) {
       const off = (ch === '.' || ch === ',' || ch === ':' || ch === '!') ? -1 : 0;
       if (ch !== ' ') for (const [px, py] of glyph(ch)) {
@@ -226,7 +227,7 @@ const SLAM = (() => {
   // LED-текст. o.mode 'solid' (квадраты) | 'cluster' (каждый пиксель = крестик 3x3, как табло); o.p - включение 0..1 (пиксели загораются вразброс)
   const PXC = new Map();
   function pixText(g, s, x, y, cell, o) {
-    o = o || {};
+    o = o || {}; s = s == null ? '' : String(s); cell = +cell > 0 ? +cell : 10; x = +x || 0; y = +y || 0; if (!s.trim()) return 0;
     if ((o.p == null || o.p >= 1) && !o.nocache) {
       const key = s + '|' + cell + '|' + (o.mode || 'solid') + '|' + (o.color || '') + '|' + (o.gap == null ? '' : o.gap) + '|' + (o.glow || 0) + '|' + (o.seed || 1);
       let cv = PXC.get(key); const pad = Math.ceil(cell * 1.6), pw = pixWidth(s, cell);
@@ -253,7 +254,7 @@ const SLAM = (() => {
       cx += adv(ch) * cell;
     }
     if (glows.length) { g.globalAlpha = (o.alpha == null ? 1 : o.alpha) * o.glow; const gs = cell * 2.6;
-      for (let i = 0; i < glows.length; i += 2) g.drawImage(GLOW, glows[i] - gs / 2, glows[i + 1] - gs / 2, gs, gs); }
+      for (let i = 0; i < glows.length; i += 2) g.drawImage(glw(), glows[i] - gs / 2, glows[i + 1] - gs / 2, gs, gs); }
     g.globalAlpha = o.alpha == null ? 1 : o.alpha; g.fillStyle = col; g.fill(full);
     if (mode === 'cluster') { g.globalAlpha *= 0.22; g.fill(corn); }
     g.globalAlpha = 1;
@@ -303,7 +304,7 @@ const SLAM = (() => {
       paths[k === 0 ? (hash(i) < 0.5 ? 0 : 3) : k].rect(x - sz / 2, y - sz / 2, sz, sz);
     }
     const a = o.alpha == null ? 1 : o.alpha;
-    if (o.glow) { g.globalAlpha = 0.18 * a; g.drawImage(GLOW, cx - cell * 16, cy - cell * 19, cell * 32, cell * 38); g.globalCompositeOperation = 'source-over'; }
+    if (o.glow) { g.globalAlpha = 0.18 * a; g.drawImage(glw(), cx - cell * 16, cy - cell * 19, cell * 32, cell * 38); g.globalCompositeOperation = 'source-over'; }
     g.globalAlpha = a; g.fillStyle = '#C6FA40'; g.fill(paths[0]); g.fillStyle = '#B4E838'; g.fill(paths[3]);
     g.fillStyle = '#7E9E2A'; g.fill(paths[1]); g.fillStyle = '#EAF7C8'; g.fill(paths[2]);
     // фрагменты: блоки 3x3 точек, дрейфуют вверх-вправо
@@ -318,7 +319,7 @@ const SLAM = (() => {
   function sproutPts(cx, cy, cell) { return sprout().pts.map(p => ({ x: cx + p.x * cell, y: cy + p.y * cell })); }
   // морфинг облака: из A (уже рассыпанных при s=1 вокруг acx,acy) в B. p 0..1
   function morph(g, A, B, p, o) {
-    o = o || {}; const N = Math.max(A.length, B.length), sz = o.size || 10, e = eio(p), acx = o.cx || W / 2, acy = o.cy || H / 2;
+    o = o || {}; if (!Array.isArray(A) || !Array.isArray(B) || !A.length || !B.length) return; p = clamp(+p || 0); const N = Math.max(A.length, B.length), sz = o.size || 10, e = eio(p), acx = o.cx || W / 2, acy = o.cy || H / 2;
     const P = [new Path2D(), new Path2D(), new Path2D()];
     for (let i = 0; i < N; i++) {
       const a = A[i % A.length], b = B[i % B.length];
@@ -363,14 +364,14 @@ const SLAM = (() => {
     corners(g, x - 8, y - 8, w + 16, h + 16, 22, 'rgba(255,255,255,0.45)', 2);
     g.font = F(400, 20, MONO); g.textAlign = 'left';
     if (o.tl) { g.fillStyle = C.hud; tracked(g, o.tl, x + 24, y + 42, 4); }
-    if (o.tr) { const [l, v] = o.tr; g.fillStyle = C.lime; const vw = tracked(g, v, x + w - 24, y + 42, 4, 'right'); g.fillStyle = C.hud; tracked(g, l, x + w - 24 - vw - 12, y + 42, 4, 'right'); }
+    if (o.tr) { const [l, v] = Array.isArray(o.tr) ? o.tr : ['', o.tr]; g.fillStyle = C.lime; const vw = tracked(g, v, x + w - 24, y + 42, 4, 'right'); g.fillStyle = C.hud; tracked(g, l, x + w - 24 - vw - 12, y + 42, 4, 'right'); }
     if (o.bl) { g.fillStyle = C.lime; g.fillRect(x + 24, y + h - 36, 9, 9); g.fillStyle = C.hud; tracked(g, o.bl, x + 44, y + h - 27, 4); }
     if (o.br) { g.fillStyle = C.hud; tracked(g, o.br, x + w - 24, y + h - 27, 4, 'right'); }
     g.globalAlpha = 1;
   }
   // окно лога: шапка с тремя точками, строки агентов (в очереди -> работает), строка человека с белой кнопкой, лента событий
   function logPanel(g, x, y, w, h, rows, lt, o) {
-    o = o || {}; const a = o.alpha == null ? clamp(lt / 0.25) : o.alpha; if (a <= 0) return;
+    o = o || {}; rows = Array.isArray(rows) ? rows : []; lt = lt == null ? 9 : lt; x = x || 60; y = y || 600; w = w || 960; h = h || 700; const a = o.alpha == null ? clamp(lt / 0.25) : o.alpha; if (a <= 0) return;
     g.save(); g.globalAlpha = a; g.translate(0, (1 - eo(lt / 0.35)) * 40);
     g.fillStyle = 'rgba(16,18,21,0.92)'; g.fillRect(x, y, w, h); g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 1.5; g.strokeRect(x, y, w, h);
     g.fillStyle = C.red; g.fillRect(x + 24, y + 30, 11, 11); g.fillStyle = '#3A3C40'; g.fillRect(x + 42, y + 30, 11, 11); g.fillRect(x + 60, y + 30, 11, 11);
@@ -379,15 +380,15 @@ const SLAM = (() => {
     g.textAlign = 'right'; g.fillStyle = C.dim; g.fillText(o.tag || '', x + w - 24, y + 42); g.textAlign = 'left';
     const rh = o.rh || 64, fs = o.fs || 34; let yy = y + 100;
     rows.forEach((r, i) => {
-      const on = lt >= r.at, ra = clamp((lt - (o.in || 0.15) - i * 0.05) / 0.15); g.globalAlpha = a * ra;
+      r = r || {}; const on = lt >= (r.at || 0), ra = clamp((lt - (o.in || 0.15) - i * 0.05) / 0.15); g.globalAlpha = a * ra;
       if (r.hum && on) { const k = eo((lt - r.at) / 0.2); g.fillStyle = 'rgba(255,255,255,' + (0.08 * k).toFixed(3) + ')'; g.fillRect(x + 12, yy - rh * 0.68, w - 24, rh * 0.92); }
       g.font = F(400, fs, MONO);
       if (on) { g.fillStyle = r.hum ? C.wh : C.lime; g.fillRect(x + 28, yy - fs * 0.5, 15, 15); }
       else { g.strokeStyle = C.dim; g.lineWidth = 2; g.strokeRect(x + 29, yy - fs * 0.49, 13, 13); }
-      g.fillStyle = r.hum ? C.wh : (on ? '#C9CBCF' : C.grey); g.fillText(r.name, x + 62, yy);
+      g.fillStyle = r.hum ? C.wh : (on ? '#C9CBCF' : C.grey); g.fillText(String(r.name == null ? '' : r.name), x + 62, yy);
       g.textAlign = 'right';
       if (r.hum && on) {
-        g.font = F(500, fs * 0.85, MONO); const bw = mw(g, r.btn) + 30, k = spring((lt - r.at) * 1.6);
+        g.font = F(500, fs * 0.85, MONO); r.btn = String(r.btn == null ? '' : r.btn); const bw = mw(g, r.btn) + 30, k = spring((lt - r.at) * 1.6);
         g.save(); g.translate(x + w - 26 - bw / 2, yy - fs * 0.28); g.scale(0.85 + 0.15 * k, 0.85 + 0.15 * k);
         g.fillStyle = C.wh; g.fillRect(-bw / 2, -fs * 0.62, bw, fs * 1.18); g.fillStyle = C.ink; g.textAlign = 'center'; g.fillText(r.btn, 0, fs * 0.28); g.restore();
       } else { g.fillStyle = on ? C.lime : C.dim; g.fillText(on ? (r.st1 || o.st1 || 'работает') : (r.st0 || o.st0 || 'в очереди'), x + w - 28, yy); }
@@ -395,9 +396,9 @@ const SLAM = (() => {
     });
     g.globalAlpha = a;
     // лента событий
-    if (o.log) {
+    if (Array.isArray(o.log)) {
       const lf = o.lfs || 24, lh = lf * 1.6, ly = y + h - 28 - (o.logN || 4) * lh; g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x + 20, ly - lh * 0.6, w - 40, 1.5);
-      const shown = o.log.filter(l => lt >= l.at); const vis = shown.slice(-(o.logN || 4));
+      const shown = o.log.filter(l => l && lt >= (l.at || 0)).map(l => ({ at: l.at || 0, time: String(l.time || ''), who: String(l.who || ''), what: String(l.what || '') })); const vis = shown.slice(-(o.logN || 4));
       g.font = F(400, lf, MONO);
       vis.forEach((l, i) => {
         const yy2 = ly + lh * (i + 0.6) + (1 - eo((lt - l.at) / 0.2)) * lh * (i === vis.length - 1 ? 1 : 0);
@@ -411,20 +412,20 @@ const SLAM = (() => {
   }
   // ячейки статистики: подпись моно + значение LED-пикселями
   function stats(g, x, y, w, cells, lt, o) {
-    o = o || {}; const n = cells.length, cw = w / n, h = o.h || 150, cell = o.cell || 9;
+    o = o || {}; cells = Array.isArray(cells) ? cells.filter(Boolean) : []; lt = lt == null ? 9 : lt; w = w || 960; const n = Math.max(1, cells.length), cw = w / n, h = o.h || 150, cell = o.cell || 9;
     cells.forEach((c, i) => {
       const a = clamp((lt - i * 0.08) / 0.2); if (a <= 0) return; const cx = x + i * cw;
       g.globalAlpha = a; g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(cx, y, cw - 6, h);
-      g.font = F(400, 20, MONO); g.fillStyle = C.hud; g.textAlign = 'left'; tracked(g, c.label, cx + 20, y + 38, 4);
-      pixText(g, c.val, cx + 20, y + 60, Math.min(cell, (cw - 40) / Math.max(1, pixWidth(c.val, 1))), { color: c.color || C.wh, alpha: a, gap: 0.2 });
+      g.font = F(400, 20, MONO); g.fillStyle = C.hud; g.textAlign = 'left'; tracked(g, c.label || '', cx + 20, y + 38, 4);
+      pixText(g, c.val == null ? '' : c.val, cx + 20, y + 60, Math.min(cell, (cw - 40) / Math.max(1, pixWidth(c.val, 1))) || cell, { color: c.color || C.wh, alpha: a, gap: 0.2 });
     });
     g.globalAlpha = 1;
   }
   // карточка: тег сверху слева, номер-пиксели справа, название, подзаголовок, чипы, подвал
   function card(g, x, y, w, h, o, a) {
-    if (a <= 0) return; o = o || {}; g.globalAlpha = a;
+    if (a == null) a = 1; if (a <= 0) return; o = o || {}; w = w || 472; h = h || 300; g.globalAlpha = a;
     g.fillStyle = 'rgba(17,19,23,0.95)'; g.fillRect(x, y, w, h); g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 1.5; g.strokeRect(x, y, w, h);
-    if (o.live) { g.fillStyle = C.lime; g.fillRect(x, y - 3, w, 3); g.globalAlpha = a * 0.25; g.drawImage(GLOW, x, y - 40, w, 80); g.globalCompositeOperation = 'source-over'; g.globalAlpha = a; }
+    if (o.live) { g.fillStyle = C.lime; g.fillRect(x, y - 3, w, 3); g.globalAlpha = a * 0.25; g.drawImage(glw(), x, y - 40, w, 80); g.globalCompositeOperation = 'source-over'; g.globalAlpha = a; }
     g.font = F(500, 22, MONO); const tw = trW(g, o.tag || '', 4) + 52;
     g.strokeStyle = o.live ? 'rgba(198,250,64,0.45)' : 'rgba(255,255,255,0.12)'; g.strokeRect(x + 28, y + 30, tw, 42);
     g.fillStyle = o.live ? C.lime : C.grey; g.fillRect(x + 42, y + 47, 9, 9); g.fillStyle = o.live ? C.lime : C.wh; g.textAlign = 'left'; tracked(g, o.tag || '', x + 62, y + 59, 4);
@@ -443,20 +444,20 @@ const SLAM = (() => {
   }
   // ряд статусов: ■ ГОТОВО 02  □ РАСТЁТ 02 ...
   function legend(g, items, x, y, lt, o) {
-    o = o || {}; g.font = F(400, o.size || 22, MONO); g.textAlign = 'left'; let xx = x;
+    o = o || {}; items = Array.isArray(items) ? items.filter(Boolean) : []; lt = lt == null ? 9 : lt; g.font = F(400, o.size || 22, MONO); g.textAlign = 'left'; let xx = x;
     items.forEach((it, i) => {
       const a = clamp((lt - i * 0.06) / 0.15); g.globalAlpha = a; const s = (o.size || 22) * 0.45;
       if (it.fill) { g.fillStyle = it.lime ? C.lime : C.grey; g.fillRect(xx, y - s * 1.6, s, s); } else { g.strokeStyle = C.grey; g.lineWidth = 2; g.strokeRect(xx, y - s * 1.6, s, s); }
-      g.fillStyle = C.hud; const w1 = tracked(g, it.label, xx + s + 14, y, 4); g.fillStyle = C.wh; const w2 = tracked(g, it.val, xx + s + 14 + w1 + 14, y, 4);
+      g.fillStyle = C.hud; const w1 = tracked(g, it.label == null ? '' : it.label, xx + s + 14, y, 4); g.fillStyle = C.wh; const w2 = tracked(g, it.val == null ? '' : it.val, xx + s + 14 + w1 + 14, y, 4);
       xx += s + 14 + w1 + 14 + w2 + 34;
     });
     g.globalAlpha = 1;
   }
   // шкала соотношения: лайм (доля) + белый остаток, подписи o.a / o.b ("■ АВТО 95" / "■ ВЫ 05")
   function ratioBar(g, x, y, w, share, p, o) {
-    o = o || {}; const h = o.h || 16, fill = w * share * eo(p);
+    o = o || {}; w = w || 960; share = share == null ? 0.5 : clamp(+share || 0); p = p == null ? 1 : p; const h = o.h || 16, fill = w * share * eo(p);
     g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x, y, w, h);
-    g.globalAlpha = 0.35; g.drawImage(GLOW, x - 20, y - 30, fill + 40, h + 60); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+    g.globalAlpha = 0.35; g.drawImage(glw(), x - 20, y - 30, fill + 40, h + 60); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     g.fillStyle = C.lime; g.fillRect(x, y, Math.max(6, fill), h);
     if (p >= 1) { const k = eo(o.restP == null ? 1 : o.restP); g.fillStyle = '#E2E3E6'; g.fillRect(x + w * share + 4, y - 3, (w * (1 - share) - 4) * k, h + 6); }
     g.font = F(400, 24, MONO); g.textAlign = 'left';
@@ -468,25 +469,26 @@ const SLAM = (() => {
   }
   // сегментная шкала n сегментов, k залиты
   function segBar(g, x, y, w, n, k, lt, o) {
-    o = o || {}; const gap = 10, sw = (w - gap * (n - 1)) / n, h = o.h || 14;
+    o = o || {}; n = Math.max(1, n | 0 || 5); k = k == null ? n : k; lt = lt == null ? 9 : lt; w = w || 400; const gap = 10, sw = (w - gap * (n - 1)) / n, h = o.h || 14;
     for (let i = 0; i < n; i++) { const on = i < k && lt > (o.t0 || 0) + i * 0.12; g.fillStyle = on ? C.lime : 'rgba(255,255,255,0.08)'; g.fillRect(x + i * (sw + gap), y, sw, h); }
   }
   // кнопка-скобки "[ подключить ]"
   function brk(g, s, cx, cy, p, o) {
-    o = o || {}; if (p <= 0) return; const size = o.size || 36; g.font = F(500, size, MONO); const w = mw(g, '[ ' + s + ' ]') + 56, h = size * 1.9;
+    o = o || {}; s = s == null ? '' : String(s); if (p == null) p = 1; if (p <= 0) return; const size = o.size || 36; g.font = F(500, size, MONO); const w = mw(g, '[ ' + s + ' ]') + 56, h = size * 1.9;
     g.globalAlpha = clamp(p * 2); const k = 0.9 + 0.1 * spring(p * 1.5);
     g.save(); g.translate(cx, cy); g.scale(k, k);
-    g.globalAlpha *= 0.3; g.drawImage(GLOW, -w / 2 - 20, -h, w + 40, h * 2); g.globalCompositeOperation = 'source-over'; g.globalAlpha = clamp(p * 2);
+    g.globalAlpha *= 0.3; g.drawImage(glw(), -w / 2 - 20, -h, w + 40, h * 2); g.globalCompositeOperation = 'source-over'; g.globalAlpha = clamp(p * 2);
     g.fillStyle = 'rgba(198,250,64,0.06)'; g.fillRect(-w / 2, -h / 2, w, h); g.strokeStyle = C.lime; g.lineWidth = 2.5; g.strokeRect(-w / 2, -h / 2, w, h);
     g.fillStyle = C.lime; g.textAlign = 'center'; g.fillText('[ ' + s + ' ]', 0, size * 0.33); g.restore(); g.textAlign = 'left'; g.globalAlpha = 1;
   }
   // словесный знак: строчный гротеск + лаймовая точка
   function wordmark(g, s, cx, y, size, p) {
+    s = s == null ? '' : String(s); size = size || 160; p = p == null ? 1 : p;
     g.font = F(500, size); g.textAlign = 'left'; const w = mw(g, s), x = cx - w / 2 - size * 0.08;
     const n = Math.ceil(clamp(p) * s.length);
     for (let i = 0; i < n; i++) { const age = clamp(p * s.length - i); g.globalAlpha = clamp(age * 2); g.fillStyle = C.wh; g.fillText(age < 0.4 ? SCR[i % 9] : s[i], x + mw(g, s.slice(0, i)), y + (1 - eo(age)) * size * 0.12); }
     g.globalAlpha = 1; if (p >= 1) { g.fillStyle = C.lime; g.beginPath(); g.arc(x + w + size * 0.13, y - size * 0.12, size * 0.06, 0, PI2); g.fill();
-      g.globalAlpha = 0.5; g.drawImage(GLOW, x + w + size * 0.13 - size * 0.2, y - size * 0.12 - size * 0.2, size * 0.4, size * 0.4); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; }
+      g.globalAlpha = 0.5; g.drawImage(glw(), x + w + size * 0.13 - size * 0.2, y - size * 0.12 - size * 0.2, size * 0.4, size * 0.4); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; }
   }
 
   // ---------- ленты-предупреждения "/// ..." ----------
@@ -505,7 +507,7 @@ const SLAM = (() => {
   }
   // лента через весь кадр под углом ang (рад), едет со скоростью speed px/с; p 0..1 - выезд
   function ribbon(g, cy, ang, text, t, o) {
-    o = o || {}; const cv = ribbonStrip(text, o.style || 'lime'), sp = o.speed || 160, p = o.p == null ? 1 : o.p; if (p <= 0) return;
+    o = o || {}; text = text == null ? '' : String(text); t = t || 0; cy = cy == null ? 960 : cy; ang = ang || 0; const cv = ribbonStrip(text, o.style || 'lime'), sp = o.speed || 160, p = o.p == null ? 1 : o.p; if (p <= 0) return;
     const off = ((t * sp) % cv._uw + cv._uw) % cv._uw, h = cv.height * (o.scale || 1);
     g.save(); g.translate(W / 2, cy); g.rotate(ang); g.translate((1 - eo(p)) * (o.dir || 1) * -1400, 0);
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(-760, -h / 2 + 10, 1520, h + 12);
@@ -515,9 +517,9 @@ const SLAM = (() => {
 
   // ---------- HUD ----------
   let HUD = { tl: '', tr: null, bl2: null, bm2: null, clock: '', fig: '', rec: null };
-  function setHud(o) { HUD = Object.assign({}, HUD, o); }
+  function setHud(o) { HUD = Object.assign({}, HUD, o || {}); if (HUD.tr && !Array.isArray(HUD.tr)) HUD.tr = ['', HUD.tr]; if (HUD.bl2 && !Array.isArray(HUD.bl2)) HUD.bl2 = ['', HUD.bl2]; if (HUD.bm2 && !Array.isArray(HUD.bm2)) HUD.bm2 = ['', HUD.bm2]; if (HUD.rec && !Array.isArray(HUD.rec)) HUD.rec = ['', HUD.rec]; }
   function hud(g, t, theme, fig, dur) {
-    const th = TH[theme || 'dark']; g.font = F(400, 21, MONO); g.textAlign = 'left';
+    t = t || 0; const th = TH[theme] || TH.dark; g.font = F(400, 21, MONO); g.textAlign = 'left';
     g.fillStyle = theme === 'dark' ? 'rgba(4,5,7,0.55)' : 'rgba(0,0,0,0.05)'; g.fillRect(0, 0, W, 106);
     g.fillStyle = th.line; g.fillRect(0, 106, W, 1.5);
     if (HUD.tl) { g.fillStyle = theme === 'dark' ? C.lime : th.fg; g.fillRect(36, 40, 9, 9); g.fillStyle = th.hudV; tracked(g, HUD.tl, 56, 50, 4); }
@@ -530,7 +532,7 @@ const SLAM = (() => {
     if (HUD.clock) { const ss = String(Math.floor(t + 17) % 60).padStart(2, '0'); g.fillStyle = th.hud; tracked(g, HUD.clock + ':', 1044 - trW(g, ss, 4) - 2, 86, 4, 'right'); g.fillStyle = th.hudV; tracked(g, ss, 1044, 86, 4, 'right'); }
     corners(g, 24, 124, 26, 26, 26, th.br, 2); g.fillStyle = th.br; g.fillRect(1030, 124, 26, 2); g.fillRect(1054, 124, 2, 26);
     g.fillRect(24, 1636, 26, 2); g.fillRect(24, 1612, 2, 26); g.fillRect(1030, 1636, 26, 2); g.fillRect(1054, 1612, 2, 26);
-    g.fillStyle = theme === 'dark' ? C.lime : th.fg; g.fillRect(36, 1659, 8, 8); g.fillStyle = th.hud; tracked(g, fig || HUD.fig, 56, 1668, 4);
+    g.fillStyle = theme === 'dark' ? C.lime : th.fg; g.fillRect(36, 1659, 8, 8); g.fillStyle = th.hud; tracked(g, fig || HUD.fig || '', 56, 1668, 4);
     const tc = '00:' + String(Math.floor(t)).padStart(2, '0') + '.' + String(Math.floor((t % 1) * 100)).padStart(2, '0');
     g.fillStyle = th.hud; const rw = tracked(g, tc, 1044, 1668, 4, 'right');
     if (HUD.rec) { g.fillStyle = th.hudV; const rw2 = tracked(g, HUD.rec[1] + ' · ', 1044 - rw, 1668, 4, 'right'); g.fillStyle = th.hud; tracked(g, HUD.rec[0] + ' ', 1044 - rw - rw2, 1668, 4, 'right'); }
@@ -557,7 +559,7 @@ const SLAM = (() => {
     const r = rng(seed * 7 + 3);
     for (let i = 0; i < 4; i++) { const y = 150 + r() * 1500, h = 6 + r() * 26; g.fillStyle = r() < 0.5 ? 'rgba(128,130,134,' + (0.75 * a).toFixed(3) + ')' : 'rgba(110,138,30,' + (0.85 * a).toFixed(3) + ')'; g.fillRect(0, y, W, h); }
     if (a > 0.5) { const y = 300 + r() * 1300, w = 700 * a; g.fillStyle = C.cyan; g.fillRect(W / 2 - w / 2 - 6, y, 6, 4); g.fillStyle = C.red; g.fillRect(W / 2 + w / 2, y, 6, 4);
-      g.globalAlpha = 0.5; g.drawImage(GLOW, W / 2 - w / 2, y - 22, w, 48); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = C.lime; g.fillRect(W / 2 - w / 2, y, w, 4); }
+      g.globalAlpha = 0.5; g.drawImage(glw(), W / 2 - w / 2, y - 22, w, 48); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = C.lime; g.fillRect(W / 2 - w / 2, y, w, 4); }
   }
   // главный кадр. SC[i] = {bg:'dark'|'lime'|'light', fig:'РИС.01 - ...', draw(g, lt, sc, t)}; o.tr[j] = тип склейки j: glitch | grey | flash | cut
   function frame(k, t, CUTS, SC, o) {
@@ -601,10 +603,21 @@ const SLAM = (() => {
     violet: '#A77BFF', beige: '#E8CFA0', sea: '#2F7FD1', warm: '#FFD86B', concrete: '#9A9DA3' };
   const SKIN = ['#F3CDA8', '#E2A97E', '#B97A50', '#7A4B2E'], HAIR = ['#2B2019', '#6B4226', '#D8B26A', '#C9CBD0', '#B8502A'];
   const SHIRTS = ['#3E8BFF', '#FF8A2E', '#5ED16A', '#E8E9EC', '#FF8FBE', '#FFD43B', '#A77BFF', '#FF4B55'];
-  const wc = c => c == null ? null : (WC[c] || c);
+  // цвет: имя из WC, русское слово (синий, рыжий...), '#hex', 'rgb(...)', число 0xRRGGBB или номер 0..7 (из SHIRTS); true/непонятное - разумный цвет, не ошибка
+  const RU = [['розов', 'pink'], ['оранж', 'orange'], ['красн', 'red'], ['рыж', 'rust'], ['жёлт', 'yellow'], ['желт', 'yellow'], ['голуб', 'sky'], ['тёмно-син', 'navy'], ['темно-син', 'navy'], ['син', 'blue'],
+    ['зелён', 'green'], ['зелен', 'green'], ['оливк', 'olive'], ['коричн', 'brown'], ['деревян', 'wood'], ['фиолет', 'violet'], ['сирен', 'violet'], ['беж', 'beige'], ['бел', 'white'], ['сер', 'grey'],
+    ['чёрн', 'black'], ['черн', 'black'], ['лайм', 'lime'], ['салат', 'lime'], ['морск', 'sea'], ['тёпл', 'warm'], ['тепл', 'warm'], ['бетон', 'concrete'], ['золот', 'yellow'], ['бордов', 'red']];
+  const WCN = new Map();
+  const wc = c => {
+    if (c == null || c === false || c === '') return null;
+    if (typeof c === 'string') { if (WC[c]) return WC[c]; if (c[0] === '#' || /^(rgb|hsl)a?\(/i.test(c)) return c; let v = WCN.get(c); if (v) return v;
+      const l = c.toLowerCase().trim(); v = WC[l]; if (!v) { const m = RU.find(r => l.indexOf(r[0]) === 0); v = m ? WC[m[1]] : c; } WCN.set(c, v); return v; }
+    if (typeof c === 'number' && isFinite(c)) return c >= 0 && c < 64 ? SHIRTS[Math.floor(c) % SHIRTS.length] : '#' + ((1 << 24) | (Math.abs(Math.round(c)) & 0xFFFFFF)).toString(16).slice(1);
+    return C.lime;
+  };
   const HX = new Map(), MX = new Map();
-  function hx(c) { c = wc(c); let v = HX.get(c); if (v) return v; if (c[0] === '#') { let s = c.slice(1); if (s.length === 3) s = s.replace(/./g, m => m + m); v = [0, 2, 4].map(i => parseInt(s.slice(i, i + 2), 16)); } else { const m = c.match(/[\d.]+/g) || [128, 128, 128]; v = m.slice(0, 3).map(Number); } HX.set(c, v); return v; }
-  function mix(a, b, k) { const key = a + '|' + b + '|' + k; let v = MX.get(key); if (v) return v; const p = hx(a), q = hx(b); v = 'rgb(' + p.map((x, i) => Math.round(x + (q[i] - x) * k)).join(',') + ')'; MX.set(key, v); return v; }
+  function hx(c) { c = wc(c) || '#808080'; let v = HX.get(c); if (v) return v; if (c[0] === '#') { let s = c.slice(1); if (s.length === 3) s = s.replace(/./g, m => m + m); v = [0, 2, 4].map(i => parseInt(s.slice(i, i + 2), 16)); } else { const m = c.match(/[\d.]+/g) || [128, 128, 128]; v = m.slice(0, 3).map(Number); } HX.set(c, v); return v; }
+  function mix(a, b, k) { a = wc(a) || '#808080'; b = wc(b) || '#808080'; k = +k || 0; const key = a + '|' + b + '|' + k; let v = MX.get(key); if (v) return v; const p = hx(a), q = hx(b); v = 'rgb(' + p.map((x, i) => Math.round(x + (q[i] - x) * k)).join(',') + ')'; MX.set(key, v); return v; }
   // сетка-раскраска: значения ячеек - буквы ролей
   function grid(w, h) {
     const c = new Array(w * h).fill(0), o = { w, h, c,
@@ -623,7 +636,7 @@ const SLAM = (() => {
     cv = new OffscreenCanvas(Math.ceil(gr.w * cell + pad * 2), Math.ceil(gr.h * cell + pad * 2)); const c = cv.getContext('2d');
     for (let y = 0; y < gr.h; y++) for (let x = 0; x < gr.w; x++) {
       const v = gr.c[y * gr.w + x]; if (!v) continue;
-      let cc = roles[v]; if (!cc && roles[v.toLowerCase()]) cc = mix(wc(roles[v.toLowerCase()]), '#000000', 0.32); if (!cc) continue; cc = wc(cc);
+      let cc = wc(roles[v]); if (!cc && roles[v.toLowerCase()]) cc = mix(wc(roles[v.toLowerCase()]), '#000000', 0.32); if (!cc) continue;
       const q = hash(x * 131 + y * 977 + gr.w * 7);
       c.fillStyle = q < 0.1 ? mix(cc, '#08090C', 0.3) : q > 0.95 ? mix(cc, '#FFFFFF', 0.35) : cc;
       c.fillRect(pad + x * cell + off, pad + y * cell + off, s, s);
@@ -632,7 +645,7 @@ const SLAM = (() => {
   }
   // вывод спрайта: (x, y) = точка привязки (ax, ay в клетках). o.dir -1 зеркально, o.p 0..1 собирается снизу вверх, o.alpha
   function put(g, cv, x, y, cell, ax, ay, o) {
-    o = o || {}; const a = o.alpha == null ? 1 : o.alpha, p = o.p == null ? 1 : clamp(o.p); if (a <= 0 || p <= 0) return;
+    o = o || {}; if (!cv || !cv.width) return; const a = o.alpha == null ? 1 : o.alpha, p = o.p == null ? 1 : clamp(o.p); if (a <= 0 || p <= 0) return;
     const X = Math.round(x - ax * cell - cv._pad), Y = Math.round(y - ay * cell - cv._pad), w = cv.width, h = cv.height, ga = g.globalAlpha;
     g.globalAlpha = ga * a;
     if (o.dir === -1) { g.save(); g.translate(Math.round(x) * 2, 0); g.scale(-1, 1); }
@@ -641,10 +654,10 @@ const SLAM = (() => {
     g.globalAlpha = ga;
   }
   const frameOf = (o, n, sp) => o.f != null ? o.f : Math.floor((o.t || 0) * (sp || o.speed || 5)) % (n || 2);
-  const glowAt = (g, x, y, r, a) => { g.globalAlpha = a; g.drawImage(GLOW, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; };
+  const glowAt = (g, x, y, r, a) => { g.globalAlpha = a; g.drawImage(glw(), x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; };
   // свечение любого цвета (кэш)
   const GLC = new Map();
-  function glowC(g, x, y, r, c, a) { c = wc(c); let cv = GLC.get(c); if (!cv) { cv = new OffscreenCanvas(64, 64); const x2 = cv.getContext('2d'), p = hx(c), gg = x2.createRadialGradient(32, 32, 0, 32, 32, 32); gg.addColorStop(0, 'rgba(' + p + ',0.6)'); gg.addColorStop(1, 'rgba(' + p + ',0)'); x2.fillStyle = gg; x2.fillRect(0, 0, 64, 64); GLC.set(c, cv); }
+  function glowC(g, x, y, r, c, a) { c = wc(c) || C.lime; if (!(r > 0)) return; let cv = GLC.get(c); if (!cv) { cv = new OffscreenCanvas(64, 64); const x2 = cv.getContext('2d'), p = hx(c), gg = x2.createRadialGradient(32, 32, 0, 32, 32, 32); gg.addColorStop(0, 'rgba(' + p + ',0.6)'); gg.addColorStop(1, 'rgba(' + p + ',0)'); x2.fillStyle = gg; x2.fillRect(0, 0, 64, 64); GLC.set(c, cv); }
     const ga = g.globalAlpha; g.globalAlpha = ga * (a == null ? 1 : a); g.drawImage(cv, x - r, y - r, r * 2, r * 2); g.globalAlpha = ga; }
 
   // ---- человек ----
@@ -711,14 +724,16 @@ const SLAM = (() => {
     else if (it === 'fish') { R(hx2 + 1, hy2, hx2 + 4, hy2 + 1, 'i'); P(hx2 + 5, hy2 - 1, 'i'); P(hx2 + 5, hy2 + 2, 'i'); }
     else if (it === 'flag') { R(hx2, hy2 - 9, hx2, hy2 + 1, 'w'); R(hx2 + 1, hy2 - 9, hx2 + 3, hy2 - 7, 'i'); }
     else if (it === 'flower') { R(hx2, hy2 - 3, hx2, hy2, 'G'); R(hx2 - 1, hy2 - 5, hx2 + 1, hy2 - 4, 'i'); }
+    else if (it === 'case') { P(hx2, hy2 + 1, 'k'); R(hx2 - 1, hy2 + 2, hx2 + 2, hy2 + 5, 'i'); R(hx2 - 1, hy2 + 5, hx2 + 2, hy2 + 5, 'I'); }
+    else if (it === 'lamp') { P(hx2, hy2 + 1, 'k'); R(hx2 - 1, hy2 + 2, hx2 + 1, hy2 + 3, 'i'); P(hx2, hy2 + 4, 'k'); }
     const bottom = (pose === 'sit') ? ls + 3 + Math.round(L * 0.6) : pose === 'ride' ? ls + 6 : (pose === 'dance' && f && !o.dress) ? le + 1 : le + 1;
     return { hand: [ox + hand[0], oy + hand[1]], bottom: oy + bottom, seat: oy + ls };
   }
   function figRoles(o, i) {
     i = i || 0; const kind = o.kind || 'adult';
-    return { a: o.shirt || o.dress || SHIRTS[i % SHIRTS.length], b: o.pants || (kind === 'child' ? '#2C4FA8' : '#4A4E57'), s: typeof o.skin === 'number' ? SKIN[o.skin] : (o.skin || SKIN[i % 2]),
-      h: typeof o.hair === 'number' ? HAIR[o.hair] : (o.hair || (kind === 'old' ? HAIR[3] : HAIR[(i * 3) % 5 === 3 ? 0 : (i * 3) % 5])), k: '#4A4D55',
-      m: o.helmet === true ? '#FFD43B' : (o.helmet || o.hat || '#FFD43B'), p: o.bag === true ? '#FF4B55' : (o.bag || '#FF4B55'), i: o.itemCol || (o.item === 'accordion' ? '#FF4B55' : o.item === 'book' ? '#E8E9EC' : o.item === 'fish' ? '#9AB8C8' : '#FFD43B'),
+    return { a: o.shirt || o.dress || SHIRTS[i % SHIRTS.length], b: o.pants || (kind === 'child' ? '#2C4FA8' : '#4A4E57'), s: typeof o.skin === 'number' ? SKIN[((Math.floor(o.skin) % 4) + 4) % 4] : (o.skin || SKIN[i % 2]),
+      h: typeof o.hair === 'number' ? HAIR[((Math.floor(o.hair) % 5) + 5) % 5] : (o.hair || (kind === 'old' ? HAIR[3] : HAIR[(i * 3) % 5 === 3 ? 0 : (i * 3) % 5])), k: '#4A4D55',
+      m: o.helmet === true ? '#FFD43B' : o.helmet ? o.helmet : o.hat === true ? '#1A1C20' : (o.hat || '#FFD43B'), p: o.bag === true ? '#FF4B55' : (o.bag || '#FF4B55'), i: o.itemCol || (o.item === 'accordion' ? '#FF4B55' : o.item === 'book' ? '#E8E9EC' : o.item === 'fish' ? '#9AB8C8' : o.item === 'case' ? '#C0563A' : '#FFD43B'),
       w: '#A8743F', G: '#5ED16A' };
   }
   // person(g, x, y, o): x,y = середина ступней на земле. Возвращает {top, hand:{x,y}, w, h}
@@ -842,7 +857,7 @@ const SLAM = (() => {
   // ---- здания (x = середина низа, y = земля) ----
   // окна: lit 0..1 доля горящих (снизу вверх), out 0..1 доля погасших (по одному в случайном порядке), win - цвет горящих
   function windows(g, list, o) {
-    const lit = o.lit == null ? 0 : o.lit, out = o.out || 0, n = list.length, wcol = wc(o.win || 'warm');
+    o = o || {}; list = Array.isArray(list) ? list : []; const lit = o.lit == null ? 0 : o.lit, out = o.out || 0, n = list.length, wcol = wc(o.win || 'warm');
     list.forEach((w, i) => { const on = (i + 1) / n <= lit + 1e-6 && hash(i * 17 + (o.seed || 0)) >= out;
       g.fillStyle = on ? wcol : '#1C1F25'; g.fillRect(w[0], w[1], w[2], w[3]); if (on && o.glow !== false) glowC(g, w[0] + w[2] / 2, w[1] + w[3] / 2, w[2] * 1.3, wcol, 0.35); });
   }
@@ -923,7 +938,7 @@ const SLAM = (() => {
     g.fillStyle = fr; g.fillRect(x - 8, y - 8, w + 16, h + 16); g.fillStyle = bg; g.fillRect(x, y, w, h);
     if (!o.plate) { g.fillStyle = 'rgba(255,255,255,0.04)'; for (let i = 0; i < 6; i++) g.fillRect(x + hash(i) * w * 0.7, y + hash(i + 9) * h, w * 0.3, 2); }
     const ink = wc(o.ink || (o.plate ? 'white' : '#EDEFE6')), sz = o.size || 44; g.fillStyle = ink; let yy = y + sz * 1.05 + (o.plate ? (h - sz * 1.3) / 2 - sz * 0.05 : 14);
-    const all = [o.title].concat(o.lines || []).filter(v => v != null), total = all.reduce((s, l) => s + (Array.isArray(l) ? l.join('').length : String(l).length), 0); let left = Math.floor(total * clamp(p) + 0.001);
+    const all = [o.title].concat(Array.isArray(o.lines) ? o.lines : o.lines != null ? [o.lines] : []).filter(v => v != null).map(v => Array.isArray(v) ? [String(v[0] == null ? '' : v[0]), String(v[1] == null ? '' : v[1])] : String(v)), total = all.reduce((s, l) => s + (Array.isArray(l) ? l.join('').length : String(l).length), 0); let left = Math.floor(total * clamp(p) + 0.001);
     all.forEach((l, i) => { const fs = i === 0 && o.title && !o.plate ? sz * 1.1 : sz; g.font = F(i === 0 && o.title ? 500 : 400, fs);
       if (Array.isArray(l)) { const a1 = l[0].slice(0, Math.max(0, left)); left -= l[0].length; const b1 = l[1].slice(0, Math.max(0, left)); left -= l[1].length; g.textAlign = 'left'; g.fillText(a1, x + 30, yy); g.textAlign = 'right'; g.fillText(b1, x + w - 30, yy); g.textAlign = 'left'; }
       else { const s = String(l).slice(0, Math.max(0, left)); left -= String(l).length; g.textAlign = o.center || o.plate ? 'center' : 'left'; g.fillText(s, o.center || o.plate ? x + w / 2 : x + 30, yy); g.textAlign = 'left'; }
@@ -946,13 +961,13 @@ const SLAM = (() => {
     return { top: y - hc * cell };
   }
   function grass(g, x, y, w, o) {
-    o = o || {}; const cell = o.cell || 7, n = Math.round(w / cell);
+    o = o || {}; w = +w > 0 ? +w : 600; const cell = o.cell || 7, n = Math.max(1, Math.round(w / cell));
     const cv = sprite('grass:' + n, cell, { a: o.col || 'green' }, () => { const gr = grid(n, 4); for (let i = 0; i < n; i++) { const hh = 1 + Math.floor(hash(i * 3) * 3.4); gr.r(i, 4 - hh, i, 3, hash(i) < 0.3 ? 'A' : 'a'); } return gr; });
     put(g, cv, x, y, cell, 0, 4, o);
   }
   // падающие листья: n, область x,y,w,h, cols - цвета (клён: rust/red/yellow)
   function leaves(g, t, o) {
-    o = o || {}; const n = o.n || 18, cols = (o.cols || ['rust', 'red', 'yellow', 'orange']).map(wc), s = o.size || 12;
+    o = o || {}; t = t || 0; const n = o.n || 18, cols = (Array.isArray(o.cols) && o.cols.length ? o.cols : ['rust', 'red', 'yellow', 'orange']).map(c => wc(c)), s = o.size || 12;
     for (let i = 0; i < n; i++) { const sp = 0.12 + hash(i * 3) * 0.12, ph = (t * sp + hash(i)) % 1, xx = o.x + hash(i * 7) * o.w + Math.sin(t * 2 + i) * 30, yy = o.y + ph * o.h;
       g.globalAlpha = (o.alpha == null ? 1 : o.alpha) * Math.min(1, (1 - ph) * 5); g.fillStyle = cols[i % cols.length]; g.fillRect(xx, yy, s, s); g.fillRect(xx + s, yy - s * 0.6, s * 0.7, s * 0.7); }
     g.globalAlpha = 1;
@@ -993,7 +1008,7 @@ const SLAM = (() => {
     g.globalAlpha = 1;
   }
   function hill(g, x, y, w, h, o) {
-    o = o || {}; const cell = o.cell || 10, cw = Math.round(w / cell), ch = Math.round(h / cell);
+    o = o || {}; w = +w > 0 ? +w : 600; h = +h > 0 ? +h : 200; const cell = o.cell || 10, cw = Math.max(1, Math.round(w / cell)), ch = Math.max(1, Math.round(h / cell));
     const cv = sprite('hill:' + cw + 'x' + ch, cell, { a: o.col || '#3E7F48' }, () => { const gr = grid(cw, ch); gr.e(cw / 2, ch, cw / 2, ch, 'a'); for (let i = 0; i < cw * ch * 0.06; i++) gr.get(Math.floor(hash(i) * cw), Math.floor(hash(i + 50) * ch)) && gr.p(Math.floor(hash(i) * cw), Math.floor(hash(i + 50) * ch), 'A'); return gr; });
     put(g, cv, x, y, cell, cw / 2, ch, o);
   }
@@ -1020,7 +1035,7 @@ const SLAM = (() => {
   }
   // гирлянда/фонарики между двумя точками: n лампочек, sag провис, cols цвета, on 0..1 зажигаются слева направо
   function garland(g, x0, y0, x1, y1, o) {
-    o = o || {}; const n = o.n || 12, sag = o.sag == null ? 70 : o.sag, on = o.on == null ? 1 : o.on, cols = (o.cols || ['warm', 'red', 'lime', 'sky', 'pink']).map(wc), s = o.size || 14, a = o.alpha == null ? 1 : o.alpha;
+    o = o || {}; const n = o.n || 12, sag = o.sag == null ? 70 : o.sag, on = o.on == null ? 1 : o.on, cols = (Array.isArray(o.cols) && o.cols.length ? o.cols : ['warm', 'red', 'lime', 'sky', 'pink']).map(c => wc(c)), s = o.size || 14, a = o.alpha == null ? 1 : o.alpha;
     g.globalAlpha = a * 0.5; g.fillStyle = '#5C5F66'; for (let i = 0; i <= 40; i++) { const p = i / 40; g.fillRect(lerp(x0, x1, p), lerp(y0, y1, p) + sag * 4 * p * (1 - p), 3, 3); }
     for (let i = 0; i < n; i++) { const p = (i + 0.5) / n, xx = lerp(x0, x1, p), yy = lerp(y0, y1, p) + sag * 4 * p * (1 - p) + s * 0.6, lit = (i + 1) / n <= on + 1e-6, c = cols[i % cols.length];
       g.globalAlpha = a; g.fillStyle = lit ? c : '#2A2D33'; g.fillRect(xx - s / 2, yy, s, s * 1.2); if (lit) glowC(g, xx, yy + s * 0.6, s * 2.6, c, a * (0.8 + 0.2 * Math.sin((o.t || 0) * 4 + i))); }
@@ -1044,6 +1059,103 @@ const SLAM = (() => {
       if (gd.label) { g.font = F(500, cell * 4); g.textAlign = 'center'; g.fillStyle = '#16181C'; const tw = mw(g, gd.label) + cell * 2; g.fillRect(cx - tw / 2, y - 8.6 * cell, tw, cell * 5); g.fillStyle = C.wh; g.fillText(gd.label, cx, y - 4.8 * cell); g.textAlign = 'left'; }
       g.globalAlpha = 1; });
   }
+
+  // ---- вокзал и железная дорога ----
+  // поезд: x = середина низа (колёса на рельсах y), cars 1..6 вагонов за локомотивом, col корпус, stripe полоса, lit 0..1 окна горят (ночь),
+  // people головы в окнах, num номер на лбу, move+t крутятся колёса, dir -1 смотрит влево. Высота 28 клеток (cell 8: 224 px), вагон 46 клеток.
+  function train(g, x, y, o) {
+    o = o || {}; const cell = o.cell || 8, n = Math.max(0, Math.min(6, o.cars == null ? 2 : o.cars | 0)), f = o.move ? frameOf(o, 2, 8) : 0, lit = o.lit == null ? 0 : o.lit, ppl = o.people == null ? 2 : o.people | 0;
+    const CW = 46, LW = 40, Wd = LW + n * (CW + 2), Ht = 28;
+    const cv = sprite('train:' + n + ':' + f + ':' + (lit > 0.5 ? 1 : 0) + ':' + ppl, cell, { a: o.col || 'blue', z: o.stripe || 'white', r: o.roof || '#5C5F66', g: lit > 0.5 ? 'warm' : '#3A4A5C', k: '#25272C', x: '#C9CBD0', l: '#FFD86B', d: '#1C1F25', s: SKIN[0], h: HAIR[1] }, () => {
+      const gr = grid(Wd, Ht), by = 24;
+      const body = (x0, w) => { gr.r(x0, 2, x0 + w - 1, by - 1, 'a').r(x0, 2, x0 + w - 1, 2, 'A').r(x0 + 1, 0, x0 + w - 2, 1, 'r').r(x0, by - 2, x0 + w - 1, by - 1, 'A').r(x0, 15, x0 + w - 1, 16, 'z');
+        for (const bx of [x0 + 6, x0 + w - 7]) { gr.e(bx - 2.5, by + 1.5, 1.8, 1.8, 'k').e(bx + 2.5, by + 1.5, 1.8, 1.8, 'k'); gr.p(bx - 3 + f, by + 1, 'x').p(bx + 2 + f, by + 1, 'x'); gr.r(bx - 4, by, bx + 4, by, 'k'); } };
+      // вагоны слева, локомотив справа
+      for (let i = 0; i < n; i++) { const x0 = i * (CW + 2); body(x0, CW); gr.r(x0 + CW, 12, x0 + CW + 1, 14, 'k');
+        for (const dx of [5, CW - 9]) gr.r(x0 + dx, 5, x0 + dx + 3, by - 3, 'd').r(x0 + dx + 1, 6, x0 + dx + 2, 11, 'g');
+        for (let w = 0; w < 5; w++) { const wx = x0 + 11 + w * 5.2; gr.r(wx, 6, wx + 3, 11, 'g'); if (w < ppl && w % 2 === (i % 2)) gr.r(wx + 1, 9, wx + 2, 11, 's').r(wx + 1, 8, wx + 2, 8, 'h'); } }
+      const L = n * (CW + 2); body(L, LW - 6);
+      for (let yy = 2; yy < by; yy++) { const ext = yy < 10 ? Math.round((yy - 2) * 0.75) : 6; gr.r(L + LW - 6, yy, L + LW - 7 + ext, yy, yy >= 15 && yy <= 16 ? 'z' : yy >= by - 2 ? 'A' : 'a'); }
+      gr.r(L + LW - 9, 5, L + LW - 3, 10, 'g').r(L + 4, 5, L + 7, by - 3, 'd').r(L + 5, 6, L + 6, 11, 'g');
+      for (let w = 0; w < 3; w++) gr.r(L + 11 + w * 6, 6, L + 14 + w * 6, 11, 'g');
+      gr.r(L + LW - 3, 18, L + LW - 1, 19, 'l');
+      return gr; });
+    const X0 = x - Wd * cell / 2; put(g, cv, x, y, cell, Wd / 2, Ht, o);
+    const d = o.dir === -1 ? -1 : 1, fx = (cx) => x + d * (cx - Wd / 2) * cell, a = (o.alpha == null ? 1 : o.alpha) * (o.p == null ? 1 : clamp(o.p * 2 - 1));
+    if (lit > 0 && a > 0) { const gc = wc('warm'); for (let i = 0; i < n; i++) for (let w = 0; w < 5; w++) glowC(g, fx(i * (CW + 2) + 13 + w * 5.2), y - (Ht - 9) * cell, cell * 5, gc, a * 0.35 * lit);
+      glowC(g, fx(Wd - 1), y - (Ht - 19) * cell, cell * 8, gc, a * 0.7); }
+    if (o.num != null && a > 0) { const s2 = String(o.num), cw2 = cell * 0.5, pw = pixWidth(s2, cw2) + cell * 1.2, cx = fx(n * (CW + 2) + 24);
+      g.globalAlpha = a; g.fillStyle = '#16181C'; g.fillRect(cx - pw / 2, y - (Ht - 2.4) * cell, pw, cell * 4.6); pixText(g, s2, cx, y - (Ht - 2.4) * cell + cell * 0.6, cw2, { align: 'center', color: '#FFB23B', alpha: a }); g.globalAlpha = 1; }
+    return { left: Math.min(X0, x + d * Wd * cell / 2), right: Math.max(X0 + Wd * cell, x - d * Wd * cell / 2), top: y - Ht * cell, w: Wd * cell, front: fx(Wd) };
+  }
+  // рельсы от x на ширину w: шпалы и два рельса в точках (y - верх рельса)
+  function rails(g, x, y, w, o) {
+    o = o || {}; w = +w > 0 ? +w : 960; const cell = o.cell || 8, n = Math.max(1, Math.round(w / cell));
+    const cv = sprite('rails:' + n, cell, { a: o.col || '#8B8E94', w: 'wood' }, () => { const gr = grid(n, 4); for (let i = 1; i < n; i += 4) gr.r(i, 1, i + 1, 3, 'W'); gr.r(0, 0, n - 1, 0, 'a').r(0, 1, n - 1, 1, 'A'); return gr; });
+    put(g, cv, x, y, cell, 0, 0, o);
+  }
+  // платформа от x на ширину w, верх y, высота h: плитка точками и жёлтая кромка (edge цвет кромки, col плитка)
+  function platform(g, x, y, w, h, o) {
+    o = o || {}; w = +w > 0 ? +w : 960; h = +h > 0 ? +h : 80; const cell = o.cell || 8, n = Math.max(1, Math.round(w / cell)), m = Math.max(2, Math.round(h / cell));
+    const cv = sprite('pf:' + n + 'x' + m, cell, { a: o.col || '#4A4D55', e: o.edge || 'yellow' }, () => { const gr = grid(n, m); gr.r(0, 2, n - 1, m - 1, 'a'); for (let i = 0; i < n; i += 6) gr.r(i, 3, i, m - 1, 'A'); gr.r(0, 0, n - 1, 1, 'e'); for (let i = 0; i < n; i += 3) gr.p(i, 1, 'E'); return gr; });
+    put(g, cv, x, y, cell, 0, 0, o);
+  }
+  // тележка носильщика: x,y низ колёс; bags число чемоданов (или массив цветов), col рама
+  function cart(g, x, y, o) {
+    o = o || {}; const cell = o.cell || 8, bags = Array.isArray(o.bags) ? o.bags : null, nb = bags ? bags.length : (o.bags == null ? 3 : Math.max(0, Math.min(6, o.bags | 0))), f = o.move ? frameOf(o, 2, 6) : 0;
+    const BC = ['#C0563A', '#3E8BFF', '#5ED16A', '#FFD43B', '#A77BFF', '#E8E9EC'], roles = { a: o.col || '#8B8E94', k: '#25272C', x: '#C9CBD0' };
+    for (let i = 0; i < nb; i++) roles['b' + i] = bags ? (bags[i] || BC[i % 6]) : BC[i % 6];
+    const cv = sprite('cart:' + nb + ':' + f, cell, roles, () => {
+      const gr = grid(24, 22); gr.r(0, 0, 1, 18, 'a').r(0, 17, 21, 18, 'a').r(0, 18, 21, 18, 'A');
+      for (const cx of [4, 18]) { gr.e(cx + 0.5, 20, 1.8, 1.8, 'k'); gr.p(cx + f, 20, 'x'); }
+      const sz = [[3, 9, 13, 16], [14, 11, 21, 16], [4, 3, 11, 8], [12, 5, 19, 10], [6, -3, 12, 2], [13, -1, 18, 4]];
+      for (let i = 0; i < nb; i++) { const [x0, y0, x1, y1] = sz[i]; for (let yy = Math.max(0, y0); yy <= y1; yy++) gr.r(x0, yy, x1, yy, 'b' + i); gr.r(x0, y1, x1, y1, 'B' + i);
+        gr.r(Math.floor((x0 + x1) / 2), Math.max(0, y0 - 1), Math.floor((x0 + x1) / 2) + 1, Math.max(0, y0 - 1), 'k'); }
+      return gr; });
+    // заглавные роли b0..b5 = тень своего цвета
+    put(g, cv, x, y, cell, 11, 22, o);
+    return { handle: { x: x - (o.dir === -1 ? -1 : 1) * 10.5 * cell, y: y - 20 * cell } };
+  }
+  // вокзальные часы-циферблат точками: r радиус px, h, m - время (часовая и минутная стрелки)
+  function clock(g, x, y, o) {
+    o = o || {}; const cell = o.cell || 8, rc = Math.max(4, Math.round((o.r || 90) / cell)), hh = +o.h || 0, mm = +o.m || 0;
+    const cv = sprite('clock:' + rc + ':' + hh + ':' + mm, cell, { a: o.col || 'white', f: o.face || '#E8E9EC', k: '#1A1C20', r: o.ring || '#5C5F66' }, () => {
+      const n = rc * 2 + 1, gr = grid(n, n), c = rc + 0.5; gr.e(c, c, rc + 0.5, rc + 0.5, 'r').e(c, c, rc - 0.6, rc - 0.6, 'f');
+      for (let i = 0; i < 12; i++) { const an = i / 12 * PI2; gr.p(c - 0.5 + Math.sin(an) * (rc - 1.6), c - 0.5 - Math.cos(an) * (rc - 1.6), 'k'); }
+      const ah = ((hh % 12) + mm / 60) / 12 * PI2, am = mm / 60 * PI2; gr.l(rc, rc, rc + Math.sin(ah) * rc * 0.5, rc - Math.cos(ah) * rc * 0.5, 'k').l(rc, rc, rc + Math.sin(am) * rc * 0.8, rc - Math.cos(am) * rc * 0.8, 'k');
+      return gr; });
+    put(g, cv, x, y, cell, rc + 0.5, rc + 0.5, o);
+  }
+  // здание вокзала: x середина низа, w, h, col стены, roof, lit 0..1 окна горят, sign надпись на фасаде (из темы), clock {h,m} часы над входом. Возвращает {top, door:{x,y}}
+  function station(g, x, y, o) {
+    o = o || {}; const cell = o.cell || 10, cw = Math.max(30, Math.round((o.w || 760) / cell)), ch = Math.max(20, Math.round((o.h || 380) / cell)), lit = o.lit == null ? 0 : o.lit, th = 12;
+    const cv = sprite('station:' + cw + 'x' + ch + ':' + (lit > 0.5 ? 1 : 0), cell, { a: o.col || 'beige', r: o.roof || '#5C5F66', g: lit > 0.5 ? 'warm' : '#2A3340', d: '#6B4226', t: o.trim || 'white' }, () => {
+      const gr = grid(cw, ch + th), c = Math.floor(cw / 2), tw = Math.round(cw * 0.26);
+      gr.r(0, th, cw - 1, th + ch - 1, 'a').r(0, th, 0, th + ch - 1, 'A').r(0, th, cw - 1, th + 1, 'r').r(0, th + 2, cw - 1, th + 2, 't');
+      gr.r(c - tw, 2, c + tw, th, 'a').r(c - tw - 1, 0, c + tw + 1, 1, 'r').r(c - tw, 2, c - tw, th, 'A');
+      const nw = Math.max(2, Math.floor((cw - 2 * tw - 8) / 2 / 7)), arch = (x0, w, y0, y1, v) => { gr.r(x0, y0 + 2, x0 + w - 1, y1, v).r(x0 + 1, y0 + 1, x0 + w - 2, y0 + 1, v).r(x0 + 2, y0, x0 + w - 3, y0, v); };
+      for (let i = 0; i < nw; i++) { arch(3 + i * 7, 5, th + 6, th + ch - 5, 'g'); arch(cw - 8 - i * 7, 5, th + 6, th + ch - 5, 'g'); }
+      arch(c - 4, 9, th + ch - 18, th + ch - 1, 'd'); gr.r(c - 3, th + ch - 15, c + 3, th + ch - 10, 'g');
+      return gr; });
+    put(g, cv, x, y, cell, cw / 2, ch + th, o);
+    const a = (o.alpha == null ? 1 : o.alpha) * (o.p == null ? 1 : clamp(o.p * 2 - 1)), top = y - (ch + th) * cell;
+    if (a > 0) { g.globalAlpha = a;
+      if (lit > 0) glowC(g, x, y - ch * cell * 0.5, cw * cell * 0.45, 'warm', 0.22 * lit * a);
+      if (o.clock) clock(g, x, top + 7 * cell, { cell: Math.max(3, cell * 0.6), r: cell * 5.2, h: o.clock.h, m: o.clock.m, alpha: a });
+      if (o.sign) { const sg = String(o.sign); g.font = F(500, cell * 3.4); const tw2 = Math.min(cw * cell * 0.9, mw(g, sg) + cell * 4); board(g, x - tw2 / 2, top + (th + 3.4) * cell, { w: tw2, h: cell * 4.6, title: sg, size: cell * 3, plate: true, col: o.signCol, alpha: a }); }
+      g.globalAlpha = 1; }
+    return { top, door: { x, y } };
+  }
+  // камера внутри окна: fn рисует мир в обычных координатах кадра, view показывает его с зумом z вокруг точки (fx, fy) и сдвигом (px, py);
+  // clip [x, y, w, h] - окно (по умолчанию поле сцены 60, 540, 960, 1060; false - без обрезки)
+  function view(g, o, fn) {
+    o = o || {}; if (typeof o === 'function') { const t = fn; fn = o; o = t || {}; } if (typeof fn !== 'function') return;
+    const B = o.clip === false ? null : (Array.isArray(o.clip) && o.clip.length === 4 ? o.clip : [60, 540, 960, 1060]), z = +o.z > 0 ? +o.z : 1;
+    const fx = o.fx == null ? (B ? B[0] + B[2] / 2 : W / 2) : +o.fx, fy = o.fy == null ? (B ? B[1] + B[3] / 2 : H / 2) : +o.fy;
+    g.save(); if (B) { g.beginPath(); g.rect(B[0], B[1], B[2], B[3]); g.clip(); }
+    g.translate(fx, fy); g.scale(z, z); g.translate(-fx - (+o.px || 0), -fy - (+o.py || 0));
+    try { fn(g); } finally { g.restore(); }
+  }
   // своя точечная иконка для dots/logo/morph: icon(id, cols, rows, (x,y) => 0|1|2) (2 - тусклая точка)
   const ICN = {};
   function icon(id, cols, rows, fn) { if (ICN[id]) return ICN[id]; const pts = [], r = rng(id.length * 7 + 3);
@@ -1059,5 +1171,5 @@ const SLAM = (() => {
     setHud, hud, scene, outA, bars, frame, cutSounds,
     WC, SKIN, HAIR, SHIRTS, mix, grid, sprite, put, glowC, figure, person, crowd, dog, cat, bird, birds, car, bus, bike, boat,
     windows, house, tower, shop, cafe, school, crane, board, tree, grass, leaves, sun, moon, stars, cloud, sea, hill, lighthouse,
-    lamp, garland, bench, stall, icon, iconPts };
+    lamp, garland, bench, stall, icon, iconPts, train, rails, platform, cart, clock, station, view };
 })();
