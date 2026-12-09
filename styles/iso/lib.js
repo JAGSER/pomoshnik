@@ -859,7 +859,7 @@ const ISO = (() => {
 // ===== Модуль человека (person): внутренние имена закрыты, наружу только person =====
 const person = (() => {
 // ===== ЧЕЛОВЕК С СУСТАВАМИ: person(g, pass, x, y, z, ang, H, lt, o) =====
-// Пропорции в долях роста H, руки по IK к цели. Если рука не достаёт до цели больше чем на 0.02 H, бросает ошибку (проверка).
+// Пропорции в долях роста H, руки по IK к цели. Если цель дальше длины руки, кисть останавливается на луче к цели на длине руки (J.arms[sd].miss: недолёт).
 const CL = { head: .13, hat: .07, shW: .27, torso: .31, pelvis: .07, upper: .17, fore: .15, hand: .07, thigh: .23, shin: .22 };
 const CC = { coat: '#E8EBF2', pants: '#353B5C', skin: '#D99A72', shoe: '#1C2034', hat: '#F6F8FC', apron: '#C3CCDD', hair: '#3A2A22' };
 const vA = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], vS = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -901,30 +901,36 @@ function chefPose(lt, o) {
   else for (const sd of [-1, 1]) { const hip = [0, sd * .065, hipz], knee = vA(hip, vM(vN([.05, 0, -1]), CL.thigh)); LG[sd] = { hip, knee, ank: vA(knee, vM(vN([-.05, 0, -1]), CL.shin)) }; }
   const waist = [0, sway, hipz + CL.pelvis], drop = WAISTZ - waist[2], neck = vA(waist, vM(ax, CL.torso)), crown = vA(neck, vM(ax, CL.head * hk)), top = vA(crown, vM(ax, CL.hat));
   const J = { waist, neck, crown, top, arms: {}, legs: LG, ax, hipz, hk };
+  // цели рук: t/tx/tz в долях H от точки на полу под ногами (x вперёд, y вбок, z вверх); без них разумные значения
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  const kx = num(o.tx, .2), kz = num(o.tz, .58);
+  const t0 = Array.isArray(o.t) ? o.t : [], rt = [num(t0[0], .32), num(t0[1], 0), num(t0[2], .8)];
+  // reach: hand 1|-1 одна рука; 'both' обе; без hand: цель сбоку (|y| > 0.1) берёт ближняя рука, цель по центру обе
+  const rh = o.hand === 'both' ? 0 : (o.hand === 1 || o.hand === -1) ? o.hand : Math.abs(rt[1]) > .1 ? Math.sign(rt[1]) : 0;
   for (const sd of [-1, 1]) {
     const sh = vA(vA(waist, vM(ax, CL.torso - .025)), [0, sd * CL.shW / 2, 0]);
     let tg, pole, hd = null;
-    if (pose === 'knead') { tg = [o.tx + .035 * s, sd * .065, o.tz + .01 - .01 * (.5 + .5 * s)]; pole = [-.5, sd * .9, .25]; }
-    else if (pose === 'rest') { tg = [o.tx, sd * .12, o.tz + .01]; pole = [-.4, sd * 1, .1]; }
-    else if (pose === 'reach' && (!o.hand || o.hand === sd)) { tg = [o.t[0], o.t[1] + (o.hand ? 0 : sd * .08), o.t[2]]; pole = [-.3, sd * 1, -.4]; hd = 'dir'; }
+    if (pose === 'knead') { tg = [kx + .035 * s, sd * .065, kz + .01 - .01 * (.5 + .5 * s)]; pole = [-.5, sd * .9, .25]; }
+    else if (pose === 'rest') { tg = [kx, sd * .12, kz + .01]; pole = [-.4, sd * 1, .1]; }
+    else if (pose === 'reach' && (!rh || rh === sd)) { tg = [rt[0], rt[1] + (rh ? 0 : sd * .08), rt[2]]; pole = [-.3, sd * 1, -.4]; hd = 'dir'; }
     else if (pose === 'hold' || (o.hold && pose !== 'ride')) { tg = [.2, sd * .07, .62 - drop]; pole = [-.3, sd * 1, -.5]; }
     else if (pose === 'wave' && (o.hand || 1) === sd) { tg = [sh[0] + .05, sd * (.16 + .06 * Math.sin(lt * 9)), sh[2] + .26]; pole = [.3, sd, -.5]; hd = 'dir'; }
     else if (pose === 'dance') { const q = ph + (sd > 0 ? 0 : PI); tg = [sh[0] + .08, sd * .2, sh[2] + .1 + .1 * Math.sin(q)]; pole = [.2, sd, -.6]; hd = 'dir'; }
     else if (pose === 'walk' || pose === 'run') { const q = ph + (sd > 0 ? PI : 0), A = pose === 'run' ? .8 : .45, L = pose === 'run' ? .22 : .29, a = A * Math.sin(q);
       tg = [sh[0] + Math.sin(a) * L + (pose === 'run' ? .08 : 0), sd * (CL.shW / 2 + .03), sh[2] - Math.cos(a) * L]; pole = [-1, sd * .3, 0]; hd = 'dir'; }
-    else if (pose === 'sit') { tg = [.1, sd * .1, hipz + .08]; pole = [.3, sd, 0]; }
+    else if (pose === 'sit') { tg = [.1, sd * .1, hipz + .08]; pole = [-.9, sd * .35, -.3]; }
     else if (pose === 'ride') { tg = [.34, sd * .13, .7]; pole = [-.3, sd, -.3]; }
-    else { tg = [sh[0] + .02, sd * (CL.shW / 2 + .035), sh[2] - CL.upper - CL.fore + .015]; pole = [.6, sd * .25, 0]; hd = 'down'; }
+    else { tg = [sh[0] + .02, sd * (CL.shW / 2 + .035), sh[2] - CL.upper - CL.fore + .015]; pole = [-.9, sd * .35, -.3]; hd = 'down'; }
     const [el, wr, miss] = ik2(sh, tg, CL.upper, CL.fore, pole);
-    const dir = hd === 'down' || (pose === 'reach' && o.hand && o.hand !== sd) || (pose === 'wave' && (o.hand || 1) !== sd) ? [0, 0, -1] : hd === 'dir' ? vN(vS(tg, sh)) : vN([1, 0, -1.1]);
+    const dir = hd === 'down' || (pose === 'reach' && rh && rh !== sd) || (pose === 'wave' && (o.hand || 1) !== sd) ? [0, 0, -1] : hd === 'dir' ? vN(vS(tg, sh)) : vN([1, 0, -1.1]);
     J.arms[sd] = { sh, el, wr, tip: vA(wr, vM(dir, CL.hand)), miss };
-    if (miss > .02) throw new Error('person: рука не достаёт до цели на ' + miss.toFixed(3) + ' H (поза ' + pose + '). Подвинь человека ближе или цель ниже.');
   }
   return J;
 }
 // призма вдоль A→B (мировые единицы), сечение w×d, три тона по нормали к взгляду (1,1,1)
 function ch_box(g, A, B, w, d, col, ext, ref, caps = true) {
-  const a = vN(vS(B, A)), e1 = vN(vS(ref, vM(a, vD(ref, a)))), e2 = vX(a, e1);
+  const a = vN(vS(B, A)); let r = vS(ref, vM(a, vD(ref, a))); if (vL(r) < .2) r = vS([0, 0, 1], vM(a, a[2]));
+  const e1 = vN(r), e2 = vX(a, e1);
   const A2 = vS(A, vM(a, ext)), B2 = vA(B, vM(a, ext));
   const c = (i, j, k) => ISO.pt(...vA(vA(k ? B2 : A2, vM(e1, i * w / 2)), vM(e2, j * d / 2)));
   const F = [];
@@ -933,7 +939,9 @@ function ch_box(g, A, B, w, d, col, ext, ref, caps = true) {
       ...(caps ? [[vM(a, s), [[-1, -1, k], [1, -1, k], [1, 1, k], [-1, 1, k]]]] : [])); }
   for (const [n, f] of F) { if (n[0] + n[1] + n[2] <= 1e-3) continue;
     g.beginPath(); f.forEach((v, i) => { const p = c(...v); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }); g.closePath();
-    g.fillStyle = n[2] > .55 ? ISO.shade(col, .22) : n[1] >= n[0] ? col : ISO.shade(col, -.28); g.fill();
+    // тон грани плавно по нормали (жёсткий порог давал мерцание при покачивании)
+    const side = ISO.cl((n[1] - n[0]) / (Math.abs(n[0]) + Math.abs(n[1]) + 1e-6) * .5 + .5), up = ISO.cl((n[2] - .3) / .45);
+    g.fillStyle = ISO.mix(ISO.mix(ISO.shade(col, -.28), col, side), ISO.shade(col, .22), up); g.fill();
     g.strokeStyle = 'rgba(8,10,20,.3)'; g.lineWidth = 1; g.stroke(); }
 }
 // pass: 'low' (тень, ноги, таз), 'up' (корпус, голова, руки), 'all'. ang: куда смотрит (0 = +x, PI/4 = к зрителю)

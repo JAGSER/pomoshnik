@@ -48,6 +48,8 @@ function sWare(g, lt) {
     ISO.view(600, 1020, .86);
     ISO.slab(g, -540, -560, -24, 1080, 1000, 24, { grid: 90 });
     [-470, -280, -90].forEach((y, i) => ISO.rack(g, -480, y, 0, 820, 72, 200, { levels: 3, cols: 10, seed: i * 3 + 2, grow: ISO.eb(ISO.pr(lt, -.25 + i * .08, .2 + i * .08)) }));
+    // кладовщик тянется к верхней полке: t от пола под ногами, в долях роста (полка 0.74H, в 0.3H перед ним)
+    ISO.people(g, [{ x: 300, y: 40, ang: -Math.PI / 2, H: 180, pose: 'reach', hand: 1, t: [.3, 0, .74], look: { coat: P.orange, hat: 'cap', hatCol: P.cyan } }], lt);
     const aim = ISO.pt(rx + 70, -18, 150), beam = ISO.pr(lt, .75, 1.0);
     ISO.robot(g, rx, 110, 0, 1.1, { beam, aim, spread: 46, lt });
     const r = ISO.pt(rx, 110, 120); ISO.callout(g, lt, .95, r[0], r[1] - 40, r[0] + 150, r[1] - 150, 'робот R-7', { size: 22 });
