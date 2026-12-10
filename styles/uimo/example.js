@@ -1,204 +1,208 @@
-// «Окошко»: онлайн-запись к мастеру. Кинетика «одно слово на сцену», склейки на долях, 22 с.
-const U = UIM, C = U.C, TH = U.TH;
-const CUTS = [0, 1.5, 2.5, 3.5, 4.6, 5.6, 7.2, 9.6, 10.6, 11.8, 15.0, 16.2, 17.4, 22];
-const THEMES = ['light', 'ink', 'blue', 'light', 'blue', null, 'light', 'ink', 'blue', 'paper', 'blue', 'ink', 'light'];
-const CAPS = [
-  ['ОНЛАЙН-ЗАПИСЬ · КЛИК', 'cursor'], ['НАПОМИНАНИЯ · ЗА 2 ЧАСА', 'bell'], ['ПЕРЕНОС · БЕЗ ЗВОНКОВ', 'swap'],
-  ['ОПЛАТА · ПО ССЫЛКЕ', 'card'], ['ОТЗЫВЫ · ПОСЛЕ ВИЗИТА', 'star'], ['ВСЁ В ОДНОМ · ТЕМЫ', 'brush'],
-  ['КАБИНЕТ МАСТЕРА', 'chart'], null, ['ПОМОЩНИК · ЧАТ', 'chat'], ['ПОМОЩНИК · ОНЛАЙН', 'chat'],
-  ['ПОМОЩНИК · ОТВЕТЫ', 'chat'], ['ПОМОЩНИК · ЗАПИСЬ', 'cal'], ['ОКОШКО · 24/7', 'clock']
-];
-const CYC = ['blue', 'teal', 'orange', 'lime'];           // смена фона в «и всё в одном»
-const WY = 840, UY = 1160;                                 // центр слова и строки интерфейса
-
-function themeAt(S) { return S.i === 5 ? CYC[U.cycle(S.u, 0.4, 4)] : THEMES[S.i]; }
-
-// 0. запись: время-пилюли, курсор кликает 11:30, подсказка «1 из 4»
-function s0(g, u, th) {
-  U.word(g, 'запись', 540, WY, { u, color: th.ink, dot: th.dot });
-  const sel = u >= 0.8 ? 1 : -1;
-  U.chips(g, 540, UY, ['10:00', '11:30', '14:00'], sel, u - 0.15);
-  U.tip(g, 300, UY + 90, 520, 'Вы записаны на 11:30', '1 из 4', u - 0.92, { btn: 'Далее' });
-  const q = U.path(u, [[0.25, 960, 1560], [0.7, 560, 1110], [1.5, 575, 1125]]);
-  U.ring(g, 552, 1100, U.prog(u, 0.8, 1.25), 'rgba(66,74,229,0.8)');
-  if (u > 0.25) U.cursor(g, q[0], q[1], U.press(u, 0.8));
+// Пример стиля UIM: «Первое сентября: дорога в школу». 13 сцен за 34 с (+ одна серия из 3 слов-перебивок).
+// Композиция каждой предметной сцены: одно огромное слово сверху (shot: центр y 330, кегль 240, цветная точка), под ним крупная
+// картинка прямо на цветном фоне сцены: земля GY 1540, полоса земли до y 1690, всё выше низа слова + 60 обрезается, слово рисуется последним.
+// Взрослый h 380–400 (крупный план 600–640), ребёнок h 250–280 (крупно 380–400), автобус s 760, дома и башни верхом до y 700–860.
+// Сквозные герои: Маша (жёлтое платье, оранжевый рюкзак), мама в бирюзовом, рыжий пёс.
+const U = UIM, C = U.C, TH = U.TH, GY = U.GY;
+// склейки: 0 сентябрь | 2.8 рюкзак | 5.4 автобус | 8.2 цветы | 10.8 серия шум/смех/музыка | 12.3 школа | 15.0 линейка | 17.8 звонок
+//          20.4 голуби | 23.0 мама | 25.6 класс | 28.4 домой | 31.0 ура (финал)
+const CUTS = [0, 2.8, 5.4, 8.2, 10.8, 12.3, 15.0, 17.8, 20.4, 23.0, 25.6, 28.4, 31.0, 34];
+const THEMES = ['light', 'blue', 'orange', 'lime', null, 'paper', 'ink', 'teal', 'blue', 'orange', 'paper', 'ink', 'lime'];
+const CYC = ['teal', 'orange', 'lime'];                      // фоны серии слов (антиква, гротеск, узкий)
+const CAPS = ['1 СЕНТЯБРЯ · УТРО', null, null, null, null, 'ШКОЛЬНЫЙ ДВОР · 8:30', null, null, null, null, 'ПЕРВЫЙ УРОК', 'ДЕНЬ · ДОРОГА ДОМОЙ', null];
+const MASHA = { age: 'kid', dress: '#F8D877', shirt: '#F8D877', hair: U.HAIR[2], hs: 'long', skin: U.SKIN[0] };       // сквозной герой
+const MOM = { shirt: C.teal, pants: C.navy, hair: U.HAIR[1], hs: 'bun', skin: U.SKIN[0] };
+const DOG = '#D9822B';
+const KIDS = ['#E8577A', C.blue, '#7FB843', C.orange, '#FFFFFF', C.teal];
+const themeAt = S => (S.i === 4 ? CYC[U.cycle(S.u, 0.5, 3)] : THEMES[S.i]);
+const sh = (g, u, th, text, fn, o) => U.shot(g, u, text, fn, Object.assign({ th, word: { dot: th.dot } }, o || {}));
+// фон-город: башни (верх y 700–760), dx сдвиг для проезда
+function city(g, wall, lit, dx = 0, night) {
+  [[150, 3, 10], [520, 4, 9], [900, 3, 10]].forEach(([x, c, r], j) =>
+    U.tower(g, ((x + dx) % 1400 + 1400) % 1400 - 160, GY, c, r, { wall, lit, night, cw: 84, ch: 84, seed: j * 5 }));
 }
-// 1. напомнит: синяя карточка-напоминание въезжает справа
-function s1(g, u, th) {
-  U.word(g, 'напомнит', 540, WY, { u, color: th.ink, dot: th.dot, from: 1 });
-  const p = U.spr(u - 0.2, 10);
-  if (p > 0) {
-    g.save(); g.translate((1 - p) * 300, 0);
-    U.tip(g, 150, UY - 60, 780, 'Завтра в 11:30, маникюр у Анны', '2 из 4', u - 0.2, { btn: 'Приду' });
-    g.restore();
-  }
-}
-// 2. перенесёт: кнопка с датой, клик, время меняется через размытие
-function s2(g, u, th) {
-  U.word(g, 'перенесёт', 540, WY, { u, color: th.ink, dot: th.dot });
-  const p = U.prog(u, 0.45, 0.7), pin = U.spr(u - 0.12, 11);
-  if (pin > 0) {
-    const sz = 44, cx = 540, cy = UY;
-    const wA = U.tw('пт, 14:00', sz, 600), wB = U.tw('сб, 12:00', sz, 600), w = U.lerp(wA, wB, U.eo(p)) + 170;
-    g.save(); g.globalAlpha = U.cl((u - 0.12) / 0.12, 0, 1); g.translate(0, (1 - pin) * 50);
-    U.card(g, cx - w / 2, cy - 52, w, 104, 18, '#FFFFFF', { sa: 0.7 });
-    U.icon(g, 'cal', cx - w / 2 + 58, cy, 40, C.blue, 4);
-    const bx = cx - w / 2 + 100;
-    [['пт, 14:00', 1 - p], ['сб, 12:00', p]].forEach(([s, a], k) => {
-      if (a <= 0.01) return; const b = (1 - a) * 14;
-      for (let j = 0; j < (b > 1 ? 5 : 1); j++) { g.globalAlpha = a * (b > 1 ? 0.3 : 1); U.txt(g, s, bx + (j - 2) * b * 0.6, cy + 2, sz, k ? C.blue : C.ink, { w: 700 }); }
+
+// 0. сентябрь: двор с домами и башнями, мама и Маша выходят, рыжий пёс бежит впереди, падают листья
+function s0(g, u, th, S, t) {
+  sh(g, u, th, 'сентябрь', g => {
+    city(g, '#DCDDF5', 0.2);
+    [[200, 330, 600, C.orange], [880, 330, 600, C.teal]].forEach(([x, w, h, roof]) => U.house(g, x, GY, w, h, { roof, wall: '#FFFFFF' }));
+    U.tree(g, 540, GY, 560, { col: '#E0662B', t });
+    U.ground(g, GY, { th });
+    U.pop(g, u, 0.02, 520, GY, g => {
+      const x = 330 + u * 50;
+      U.person(g, x, GY + 70, Object.assign({ h: 390, pose: 'walk', t, dir: 1 }, MOM));
+      U.person(g, x + 150, GY + 70, Object.assign({ h: 260, pose: 'walk', t: t + 0.3, dir: 1, bag: C.orange }, MASHA));
+      U.dog(g, x + 400, GY + 70, 250, { col: DOG, pose: 'run', t });
     });
-    g.restore();
-  }
-  const q = U.path(u, [[0.1, 980, 1500], [0.4, 600, 1110], [1, 610, 1120]]);
-  U.ring(g, 585, 1095, U.prog(u, 0.42, 0.85), 'rgba(255,255,255,0.85)');
-  if (u > 0.1) U.cursor(g, q[0], q[1], U.press(u, 0.42));
-}
-// 3. оплата: поле с суммой, клик «Оплатить» -> «Оплачено», затем наезд в точку
-function s3(g, u, th, S) {
-  const L = U.layout('оплата', 540, WY, { dot: 1 });
-  g.save();
-  U.zoomInto(g, U.prog(u, 0.74, S.len - 0.07), L.dot.x, L.dot.y);
-  U.word(g, 'оплата', 540, WY, { u, color: th.ink, dot: th.dot, from: 1 });
-  const done = u >= 0.5;
-  const f = U.field(g, 540, UY, 940, 'Маникюр · 2 500 ₽', done ? 'Оплачено' : 'Оплатить', u - 0.12, { icon: 'card', done });
-  if (f) U.ring(g, f.bx, f.by, U.prog(u, 0.5, 0.9), 'rgba(255,255,255,0.9)');
-  const q = U.path(u, [[0.15, 1000, 1500], [0.45, 900, UY + 15], [1.2, 905, UY + 20]]);
-  if (u > 0.15) U.cursor(g, q[0], q[1], U.press(u, 0.5));
-  g.restore();
-}
-// 4. отзыв: звёзды заполняются, слово «садится» в белую карточку
-function s4(g, u, th) {
-  const lift = U.spr(u - 0.55, 10), L = U.layout('отзыв', 540, WY, { dot: 1 });
-  if (lift > 0) {
-    const pad = 60, x = L.l - pad, y = L.top - pad * 0.6, w = L.r - L.l + pad * 2, h = L.bot - L.top + pad * 1.2;
-    g.save(); g.translate(540, WY); g.scale(0.9 + 0.1 * lift, 0.9 + 0.1 * lift); g.translate(-540, -WY);
-    g.globalAlpha = U.cl((u - 0.55) / 0.1, 0, 1); U.card(g, x, y, w, h, 26, '#FFFFFF', { sa: 1 }); g.restore();
-  }
-  const on = u > 0.6;
-  U.word(g, 'отзыв', 540, WY, { u, color: on ? C.ink : th.ink, dot: on ? C.blue : th.dot });
-  const p = U.spr(u - 0.15, 11);
-  if (p > 0) {
-    g.save(); g.globalAlpha = U.cl((u - 0.15) / 0.12, 0, 1); g.translate(0, (1 - p) * 50);
-    U.card(g, 230, UY + 60, 620, 110, 55, '#FFFFFF', { sa: 0.6 });
-    U.stars(g, 445, UY + 115, 30, (u - 0.25) * 9);
-    U.txt(g, '5,0', 680, UY + 116, 48, C.ink, { w: 700 });
-    g.restore();
-  }
-}
-// 5. и всё в одном: фон и шрифт меняются на каждой доле (гротеск, антиква, гротеск, узкий)
-function s5(g, u, th) {
-  const k = U.cycle(u, 0.4, 4), name = CYC[k];
-  U.word(g, 'и всё\nв одном', 540, WY - 40, { u, enter: k === 0 ? 'smear' : 'none', kind: th.font, color: th.ink, dot: th.dot, size: th.font === 'cond' ? 300 : 230, lh: th.font === 'cond' ? 0.9 : 0.98 });
-  const p = U.spr(u - 0.15, 11);
-  if (p > 0) U.btn(g, 540, UY + 70, 'Попробовать', { fill: th.btn, color: '#FFFFFF', s: 0.9 + 0.1 * p, a: U.cl((u - 0.15) / 0.12, 0, 1), shadow: false, size: 38, h: 100 });
-}
-// 6. выручка: окно кабинета, цифры считают, линия растёт, курсор на точке графика
-function s6(g, u, th) {
-  U.word(g, 'выручка', 540, 300, { u, color: th.ink, dot: th.dot, size: 175 });
-  const p = U.spr(u - 0.1, 9); if (p <= 0) return;
-  g.save(); g.globalAlpha = U.cl((u - 0.1) / 0.15, 0, 1);
-  g.translate(540, 1000); const s = 0.93 + 0.07 * p; g.scale(s, s); g.translate(-540, -1000 - (1 - p) * 140);
-  const R = U.windowFrame(g, 70, 440, 940, 1070, 'Окошко · кабинет мастера');
-  const v = U.countUp(u - 0.3, 0, 286400, 0.9), n = U.countUp(u - 0.4, 0, 412, 0.9);
-  const D = U.dash(g, R, {
-    u: u - 0.15, brand: 'Окошко', nav: ['Главная', 'Записи', 'Клиенты', 'Оплаты', 'Отзывы'], active: u > 1.25 ? 3 : 0,
-    title: 'Выручка, ноябрь', btn: '+ Запись', chartTitle: 'Выручка по дням',
-    stats: [{ l: 'Выручка за месяц', v: U.rub(v), d: '+12%' }, { l: 'Записи', v: String(Math.round(n)), d: '+31' }, { l: 'Рейтинг', v: '4,9' }],
-    series: [0.18, 0.3, 0.24, 0.42, 0.38, 0.55, 0.5, 0.68, 0.62, 0.8, 0.92], hover: 9, hoverU: u - 1.7, hoverLabel: 'сб: 18 400 ₽'
+    U.leaves(g, t, 80, 1000, 520, 1540, { n: 9, s: 22 });
   });
-  g.restore();
-  const ta = 1 - U.eo((u - 1.6) / 0.18);
-  if (ta > 0) { g.save(); g.globalAlpha = ta; U.tip(g, 330, 1010, 520, 'Вся выручка на одном экране', '1 из 3', u - 1.0, { btn: 'Далее' }); g.restore(); }
-  const q = U.path(u, [[0.6, 1000, 1600], [1.2, 175, 920], [1.3, 180, 925], [1.7, 860, 1240], [2.4, 870, 1250]]);
-  U.ring(g, 160, 905, U.prog(u, 1.25, 1.65), 'rgba(66,74,229,0.8)');
-  if (u > 0.6) U.cursor(g, q[0], q[1], U.press(u, 1.25));
 }
-// 7. знакомьтесь: печать с кареткой на чёрном
-function s7(g, u, th) { U.typeWord(g, 'знакомьтесь,', 540, 880, { u: u - 0.05, cps: 17, size: 150, color: '#FFFFFF' }); }
-// 8. помощник: слово с разлётом штрихов
-function s8(g, u, th) {
-  U.burst(g, 540, WY - 30, u, 'rgba(255,255,255,0.75)', { r: 420 });
-  U.word(g, 'помощник', 540, WY, { u, enter: 'pop', color: th.ink, dot: th.dot });
-  const p = U.spr(u - 0.3, 11);
-  if (p > 0) U.btn(g, 540, UY, 'Отвечает за 3 секунды', { icon: 'chat', color: C.ink, s: 0.9 + 0.1 * p, a: U.cl((u - 0.3) / 0.12, 0, 1), size: 38 });
+// 1. рюкзак: крупный план, мама надевает Маше новый оранжевый рюкзак, в окне сидит кот
+function s1(g, u, th, S, t) {
+  sh(g, u, th, 'рюкзак', g => {
+    U.house(g, 540, GY, 900, 1000, { wall: '#FFFFFF', roof: C.orange, door: C.teal });
+    U.cat(g, 290, 1257, 150, { col: '#5B6472', pose: 'sit', t });
+    U.ground(g, GY, { th });
+    U.person(g, 740, GY + 60, Object.assign({ h: 620, pose: 'hold', t, dir: -1 }, MOM));
+    const P = U.person(g, 400, GY + 60, Object.assign({ h: 400, pose: 'stand', t, dir: 1 }, MASHA));
+    U.pop(g, u, 0.3, 322, 1480, g => U.backpack(g, 322, 1480, 170, { col: C.orange }));
+  }, { z: 1.0, push: 0.012 });
 }
-// 9. чат-помощник крупно: камера отъезжает и следит за новым сообщением
-const MSG = [
-  { who: 'bot', at: 0.1, text: 'Здравствуйте! Я помощник студии. Подберу удобное время.' },
-  { who: 'me', at: 0.75, text: 'Можно завтра после 18?' },
-  { who: 'bot', at: 1.25, text: 'Да, свободно 18:30 и 19:15.', card: 'Записать на 18:30', cardAt: 1.6 },
-  { who: 'me', at: 2.35, text: '18:30, спасибо!' },
-  { who: 'bot', at: 2.7, segs: [{ t: 'Готово. ' }, { t: 'Напомню за 2 часа.', b: 1 }] }
-];
-function s9(g, u, th) {
-  const k = U.io(u / 3.2), s = U.lerp(1.16, 1.0, k);
-  g.save(); g.translate(540, 900); g.scale(s, s); g.translate(-540, U.lerp(-760, -900, k));
-  U.card(g, 40, 220, 1000, 1240, 32, '#FFFFFF', { border: '#E6E8EE', sa: 0.25 });
-  U.txt(g, 'Окошко', 90, 300, 44, C.ink, { w: 700 });
-  g.fillStyle = C.ok; g.beginPath(); g.arc(98, 360, 9, 0, 7); g.fill();
-  U.txt(g, 'помощник онлайн', 118, 361, 30, C.mut, { w: 500 });
-  g.fillStyle = '#ECEEF3'; g.fillRect(70, 410, 940, 2);
-  MSG[2].cardOn = u > 2.05;
-  U.chat(g, 90, 460, 900, MSG, u);
-  g.restore();
-  const c = MSG[2]._card, q = U.path(u, [[1.6, 1000, 1640], [2.0, 560, 1215], [3.2, 580, 1240]]);
-  if (u > 1.6) U.cursor(g, q[0], q[1], U.press(u, 2.05));
-  U.ring(g, 545, 1195, U.prog(u, 2.05, 2.45), 'rgba(66,74,229,0.8)');
+// 2. автобус: жёлтый автобус подъезжает к остановке, дети на тротуаре машут
+function s2(g, u, th, S, t) {
+  sh(g, u, th, 'автобус', g => {
+    city(g, '#FFB89C', 0.15, 40);
+    U.road(g, GY - 140, { h: 140, t: u, speed: 0, dash: false });
+    U.ground(g, GY, { th });
+    U.sign(g, 140, GY - 140, 470, 'Остановка', { size: 32 });
+    const bx = U.lerp(1320, 610, U.eo(u / 0.9));
+    U.bus(g, bx, GY - 30, 760, { col: '#F8D877', num: '7', people: true, dir: -1, t: Math.min(u, 0.9) });
+    U.pop(g, u, 0.05, 560, 1650, g => {
+      U.person(g, 360, 1650, Object.assign({ h: 290, pose: 'wave', t, dir: 1, bag: C.orange }, MASHA));
+      U.person(g, 560, 1650, { age: 'kid', h: 285, pose: 'stand', shirt: C.blue, cap: C.ink, t, dir: 1, bag: '#7FB843' });
+      U.person(g, 760, 1650, { age: 'kid', h: 280, pose: 'wave', dress: '#E8577A', shirt: '#E8577A', hair: U.HAIR[0], t: t + 0.4, dir: -1 });
+    });
+  });
 }
-// 10. отвечает: карточка «вопрос + ответ»
-function s10(g, u, th) {
-  U.word(g, 'отвечает', 540, WY - 60, { u, color: th.ink, dot: th.dot, from: 1 });
-  U.qa(g, 90, UY - 120, 900, 'Сколько стоит гель-лак?', [{ t: 'Гель-лак 2 500 ₽, ' }, { t: 'снятие бесплатно.', b: 1 }], u - 0.12, { at: 0.35, cps: 60 });
+// 3. цветы: цветочный ларёк, мама показывает, Маша берёт букет (появляется на слове)
+function s3(g, u, th, S, t) {
+  sh(g, u, th, 'цветы', g => {
+    U.shop(g, 540, GY, 820, 790, { sign: 'Цветы', awning: C.orange, door: C.teal });
+    [[150, [C.orange, '#FFFFFF']], [930, ['#F7A3C0', '#F8D877']]].forEach(([x, cols]) => {
+      U.box(g, x - 60, GY - 130, 120, 130, 14, C.blue); [-30, 0, 30].forEach(d => U.flowers(g, x + d, GY - 120, 170, { cols, wrap: C.blue }));
+    });
+    U.ground(g, GY, { th });
+    U.person(g, 680, GY + 70, Object.assign({ h: 400, pose: 'point', t, dir: -1 }, MOM));
+    const P = U.person(g, 420, GY + 70, Object.assign({ h: 280, pose: 'hold', t, dir: 1, bag: C.orange }, MASHA));
+    U.pop(g, u, 0.45, P.hand[0], P.hand[1], g => U.flowers(g, P.hand[0], P.hand[1], 190, { cols: ['#FFFFFF', '#F7A3C0', C.orange] }));
+  });
 }
-// 11. записывает: сетка 2×2 с полями записи
-function s11(g, u, th) {
-  U.word(g, 'записывает', 540, WY - 60, { u, color: th.ink, dot: th.dot });
-  U.miniCards(g, 90, UY - 120, 900, [
-    { l: 'Услуга', v: 'Маникюр' }, { l: 'Мастер', v: 'Анна' },
-    { l: 'Время', v: 'завтра, 18:30' }, { l: 'Статус', v: 'готово', ok: 1 }
-  ], u - 0.15, { cols: 2, h: 160, vs: 46 });
+// 4. серия слов-перебивок (1,5 с): фон и шрифт меняются на каждой доле, снизу летят шары
+function s4(g, u, th, S, t) {
+  const k = U.cycle(u, 0.5, 3), w = ['шум', 'смех', 'музыка!'][k];
+  [[180, '#E5484D'], [380, '#FFFFFF'], [700, '#F8D877'], [900, C.blue], [540, '#F7A3C0']].forEach(([x, col], i) =>
+    U.balloon(g, x, 1900 - u * 520 - i * 70, 150, { col, t: t + i, len: 260 }));
+  U.word(g, w, 540, 820, { u: u - k * 0.5, enter: k === 0 ? 'smear' : 'pop', kind: th.font, color: th.ink, dot: k < 2 ? th.dot : null, size: th.font === 'cond' ? 330 : 270 });
 }
-// 12. финал: всегда на связи + плашка «онлайн», время бежит и встаёт на 23:40
+// 5. школа: здание во всю ширину, флаг, родители и дети идут к двери
+function s5(g, u, th, S, t) {
+  sh(g, u, th, 'школа', g => {
+    U.pop(g, u, 0.02, 540, GY, g => U.school(g, 540, GY, 940, 820, { sign: 'Школа', flag: C.blue, t }));
+    U.ground(g, GY, { th });
+    U.crowd(g, 200, 880, 1650, 6, { h: 380, pose: 'walk', t, kids: 1, dir: 1, shirts: KIDS, seed: 2,
+      opts: i => (i === 3 ? Object.assign({ h: 270, bag: C.orange }, MASHA) : i % 2 ? { bag: KIDS[(i + 2) % 6] } : {}) });
+  });
+}
+// 6. линейка: флажки над двором, родители сзади, первоклассники с букетами впереди
+function s6(g, u, th, S, t) {
+  sh(g, u, th, 'линейка', g => {
+    U.school(g, 540, GY - 60, 1000, 780, { wall: '#F1E3C8', roof: C.orange, lit: 0, t });
+    U.garland(g, 60, 760, 1020, 760, { n: 14, sag: 40, on: U.prog(u, 0.2, 1.2) });
+    U.ground(g, GY - 60, { th });
+    U.crowd(g, 170, 910, GY - 60, 6, { h: 370, pose: 'stand', t, seed: 5 });
+    const K = U.crowd(g, 180, 900, 1660, 6, { h: 390, pose: 'hold', t, kids: true, shirts: KIDS, seed: 1, opts: i => (i === 2 ? Object.assign({ h: 270 }, MASHA) : {}) });
+    K.forEach((P, i) => U.pop(g, u, 0.15 + i * 0.08, P.hand[0], P.hand[1], g => U.flowers(g, P.hand[0], P.hand[1], 140, { cols: [KIDS[i], '#FFFFFF', '#F8D877'] })));
+  });
+}
+// 7. звонок: крупный план, учительница звонит в колокольчик, Маша рядом с букетом
+function s7(g, u, th, S, t) {
+  sh(g, u, th, 'звонок', g => {
+    U.school(g, 540, GY, 1300, 1250, { wall: '#FFFFFF', roof: C.orange, door: C.orange, t });
+    U.ground(g, GY, { th });
+    const T = U.person(g, 680, GY + 60, { h: 640, pose: 'wave', t: t * 0.6, dir: -1, dress: C.navy, shirt: C.navy, hair: U.HAIR[0], hs: 'bun', glasses: true, skin: U.SKIN[1] });
+    U.pop(g, u, 0.1, T.hand[0], T.hand[1], g => U.bell(g, T.hand[0], T.hand[1] - 10, 130, { t: u > 0.4 ? t : 0 }));
+    const P = U.person(g, 330, GY + 60, Object.assign({ h: 400, pose: 'hold', t, dir: 1 }, MASHA));
+    U.flowers(g, P.hand[0], P.hand[1], 230, { cols: ['#FFFFFF', '#F7A3C0', C.orange] });
+  }, { push: 0.014 });
+}
+// 8. голуби: сидят у крыльца, на слове взлетают по одному, дети смеются
+function s8(g, u, th, S, t) {
+  sh(g, u, th, 'голуби', g => {
+    U.school(g, 540, GY, 980, 860, { wall: '#F1E3C8', roof: C.orange, t });
+    U.ground(g, GY, { th });
+    U.person(g, 400, 1650, Object.assign({ h: 300, pose: 'wave', t, dir: 1 }, MASHA));
+    U.person(g, 640, 1650, { age: 'kid', h: 295, pose: 'shout', t, dir: -1, shirt: C.orange, hair: U.HAIR[0] });
+    for (let i = 0; i < 7; i++) {
+      const x0 = 140 + i * 130, a = U.prog(u, 0.6 + i * 0.12, 2.2 + i * 0.12);
+      if (a <= 0) U.bird(g, x0, 1640 + (i % 2) * 30, 130, { fly: false, col: '#4A5466', dir: i % 2 ? -1 : 1 });
+      else U.bird(g, x0 + a * 260, 1620 - U.eo(a) * 900, 150, { fly: true, col: '#4A5466', t: t + i });
+    }
+  });
+}
+// 9. мама: машет из-за забора, рыжий пёс сидит у калитки
+function s9(g, u, th, S, t) {
+  sh(g, u, th, 'мама', g => {
+    U.tree(g, 170, GY - 40, 800, { col: '#2E9E6E', t }); U.tree(g, 910, GY - 40, 760, { kind: 'oak', col: '#7FB843', t });
+    U.ground(g, GY - 40, { th });
+    U.person(g, 320, GY - 40, { h: 430, pose: 'stand', t, shirt: C.blue, dir: 1, skin: U.SKIN[2] });
+    U.person(g, 560, GY - 40, Object.assign({ h: 460, pose: 'wave', t, dir: 1 }, MOM));
+    U.person(g, 800, GY - 40, { h: 430, pose: 'wave', t: t + 0.5, dress: '#F7A3C0', shirt: '#F7A3C0', dir: -1, hair: U.HAIR[3] });
+    U.fence(g, 60, 1020, GY + 10, { h: 180, col: '#FFFFFF' });
+    U.pop(g, u, 0.25, 430, 1660, g => U.dog(g, 430, 1660, 300, { col: DOG, pose: 'sit', t }));
+    U.leaves(g, t, 80, 1000, 600, 1600, { n: 7, s: 24 });
+  });
+}
+// 10. класс: доска с надписью мелом, учительница показывает, дети за партами
+function s10(g, u, th, S, t) {
+  sh(g, u, th, 'класс', g => {
+    U.board(g, 600, 800, 780, 340, ['1 сентября', 'Здравствуй, школа!'], { kind: 'chalk', n: Math.floor(U.prog(u, 0.3, 1.6) * 28) });
+    U.ground(g, GY, { th, col: '#E3C9A6' });
+    U.person(g, 140, GY + 40, { h: 500, pose: 'point', t, dir: 1, dress: C.blue, shirt: C.blue, hair: U.HAIR[0], hs: 'bun', glasses: true, skin: U.SKIN[1] });
+    [[380, MASHA], [640, { age: 'kid', shirt: C.blue, hair: U.HAIR[0] }], [890, { age: 'kid', dress: '#E8577A', shirt: '#E8577A', hair: U.HAIR[3] }]].forEach(([x, p], i) =>
+      U.pop(g, u, 0.05 + i * 0.07, x, 1650, g => {
+        U.chair(g, x + 62, 1650, 84, { col: C.blue, dir: -1 });
+        U.person(g, x + 36, 1650, Object.assign({ h: 380, pose: 'sit', t, dir: -1 }, p));
+        U.desk(g, x - 30, 1650, 240, { h: 150 });
+      }));
+  });
+}
+// 11. домой: вечерняя улица, машина проезжает, мама с Машей и пёс идут домой
+function s11(g, u, th, S, t) {
+  sh(g, u, th, 'домой', g => {
+    city(g, '#2A3152', 0.6, -u * 60, true);
+    U.road(g, GY - 150, { h: 150, t: u, speed: 0 });
+    U.car(g, U.lerp(1300, -320, u / 2.6), GY - 40, 440, { col: C.blue, dir: -1, t });
+    [200, 880].forEach(x => U.lamp(g, x, GY - 150, 560, { on: 1, col: '#9AA0AE' }));
+    U.ground(g, GY, { th });
+    U.person(g, 420, 1650, Object.assign({ h: 400, pose: 'walk', t, dir: 1 }, MOM));
+    U.person(g, 570, 1650, Object.assign({ h: 270, pose: 'walk', t: t + 0.3, dir: 1, bag: C.orange }, MASHA));
+    U.dog(g, 780, 1650, 250, { col: DOG, pose: 'run', t });
+  });
+}
+// 12. финал: ура! Маша с друзьями прыгают с шарами у школы, мама и пёс рядом
 function s12(g, u, th, S, t) {
-  U.word(g, 'всегда\nна связи', 540, WY - 30, { u, color: th.ink, dot: th.dot, size: 220 });
-  const tm = u < 0.8 ? '09:41' : u < 1.25 ? '18:05' : '23:40';
-  U.status(g, 540, UY + 50, 'Помощник онлайн · ' + tm, u - 0.3, t);
-  const a = U.eo((u - 1.9) / 0.3);
-  if (a > 0) { g.globalAlpha = a; U.txt(g, 'Окошко, онлайн-запись к мастеру', 540, UY + 190 - 16 * a, 42, C.mut, { w: 500, a: 'center', max: 900 }); g.globalAlpha = 1; }
+  sh(g, u, th, 'ура!', g => {
+    U.school(g, 540, GY - 50, 900, 760, { wall: '#FFFFFF', roof: C.orange, flag: '#E5484D', t });
+    U.ground(g, GY - 50, { th });
+    U.person(g, 860, GY - 50, Object.assign({ h: 420, pose: 'wave', t, dir: -1 }, MOM));
+    const K = U.crowd(g, 190, 720, 1660, 4, { h: 430, pose: 'dance', t, kids: true, shirts: KIDS, seed: 3, opts: i => (i === 1 ? Object.assign({ h: 300, bag: C.orange }, MASHA) : { bag: KIDS[i + 1] }) });
+    K.forEach((P, i) => U.pop(g, u, 0.1 + i * 0.1, P.hand[0], P.hand[1], g => U.balloon(g, P.hand[0], P.hand[1], 120, { col: ['#E5484D', C.blue, '#F8D877', '#F7A3C0'][i], t: t + i, len: 230 })));
+    U.dog(g, 900, 1660, 260, { col: DOG, pose: 'run', t });
+  }, { word: { dot: null } });
 }
 const SC = [s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12];
 
 let READY = false;
 function warm() {
-  const L = TH.light.ink, D = '#FFFFFF';
-  U.prep([['запись', { color: L, dot: 1 }], ['напомнит', { color: D, dot: 1 }], ['перенесёт', { color: D, dot: 1 }], ['оплата', { color: L, dot: 1 }],
-    ['отзыв', { color: D, dot: 1 }], ['отзыв', { color: C.ink, dot: 1 }], ['выручка', { color: L, dot: 1, size: 175 }], ['помощник', { color: D, dot: 1 }],
-    ['отвечает', { color: D, dot: 1 }], ['записывает', { color: D, dot: 1 }], ['всегда\nна связи', { color: L, dot: 1, size: 220 }]]);
-  CYC.forEach(n => { const th = TH[n]; U.prep([['и всё\nв одном', { kind: th.font, color: th.ink, dot: 1, size: th.font === 'cond' ? 300 : 230, lh: th.font === 'cond' ? 0.9 : 0.98 }]]); });
+  const W = ['сентябрь', 'рюкзак', 'автобус', 'цветы', null, 'школа', 'линейка', 'звонок', 'голуби', 'мама', 'класс', 'домой', 'ура!'];
+  W.forEach((w, i) => { if (w) { const th = TH[THEMES[i]]; U.prep([[w, { color: th.ink, dot: w !== 'ура!', size: 240 }]]); } });
+  CYC.forEach((n, k) => { const th = TH[n]; U.prep([[['шум', 'смех', 'музыка!'][k], { kind: th.font, color: th.ink, dot: k < 2, size: th.font === 'cond' ? 330 : 270 }]]); });
   READY = true;
 }
 function draw(t, k) {
   const g = k.g; U.tex(); if (!READY) warm();
   const S = U.scene(t, CUTS), th = TH[themeAt(S)];
   U.bg(g, th);
-  g.save(); if (S.i !== 9 && S.i !== 3) U.cam(g, S.u); SC[S.i](g, S.u, th, S, t); g.restore();
-  const cap = CAPS[S.i];
-  const zoomed = S.i === 3 && S.u > 0.84;
-  if (cap && !zoomed) U.caption(g, cap[0], th, 9, cap[1]);
-  if (S.i !== 7 && S.i !== 9 && !zoomed) U.badge(g, th, t);
+  SC[S.i](g, S.u, th, S, t);
+  if (CAPS[S.i]) U.caption(g, CAPS[S.i], th, S.u, 'clock');
 }
-
 function sound(s) {
-  U.cutSounds(s, CUTS, { skip: [4, 6, 9, 10, 12] });
+  U.cutSounds(s, CUTS, { skip: [5, 6] });
   U.sfx(s, [
-    [0.05, 'pop_high', 0.16], [0.8, 'click', 0.16],     [1.72, 'notify', 0.14], [2.92, 'click', 0.15], [3.05, 'toggle_on', 0.12],
-    [4.0, 'click', 0.15], [4.05, 'success', 0.14], [4.4, 'bubble_down', 0.12],
-    [4.95, 'sparkle', 0.12], [5.15, 'pop_double', 0.12],
-    [6.0, 'pop_soft', 0.1, 1.1], [6.8, 'pop_soft', 0.1, 1.3],
-    [7.2, 'marimba_run', 0.15], [7.6, 'counter', 0.1], [8.45, 'click', 0.14], [8.95, 'tick', 0.12],
-    [9.65, 'type', 0.12], [10.6, 'magic', 0.16],
-    [11.8, 'kalimba_run', 0.14], [12.55, 'bubble', 0.11], [13.85, 'click', 0.15], [14.15, 'bubble', 0.11],     [15.15, 'bubble', 0.11], [16.75, 'success', 0.13],
-    [17.4, 'fanfare_soft', 0.15], [18.2, 'tick', 0.1], [19.3, 'success3', 0.13]
+    [0.1, 'pop_high', 0.14], [3.1, 'pop_soft', 0.14], [5.5, 'bamboo', 0.13], [6.3, 'tick', 0.1], [8.65, 'sparkle', 0.12],
+    [10.8, 'pop_soft', 0.12, 1.0], [11.3, 'pop_soft', 0.12, 1.2], [11.8, 'pop_soft', 0.12, 1.4],
+    [12.35, 'magic', 0.13], [15.2, 'kalimba_run', 0.13], [18.2, 'success', 0.13], [18.9, 'tick', 0.1], [21.0, 'bubble', 0.11], [21.4, 'bubble', 0.11],
+    [23.3, 'pop_soft', 0.12], [25.9, 'type', 0.11], [28.5, 'bamboo', 0.12], [31.05, 'fanfare_soft', 0.14], [32.0, 'success3', 0.13]
   ]);
 }
